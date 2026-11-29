@@ -23,6 +23,7 @@ use App\Http\Controllers\ControlPlans\ControlPlanPageController;
 use App\Http\Controllers\ControlPlans\ControlPlanReferenceController;
 use App\Http\Controllers\ControlPlans\ControlPlanSettingController;
 use App\Http\Controllers\ControlPlans\ControlPlanSignatureController;
+use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\DashboardController;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -409,6 +410,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('control-plan-settings/logo', [ControlPlanSettingController::class, 'uploadLogo']);
         Route::delete('control-plan-settings/logo', [ControlPlanSettingController::class, 'deleteLogo']);
     });
+
+    // ---- ATTACHMENTS (object storage) ----
+    // Permissions are per record type (config/attachments.php) and checked in the controller.
+    Route::get('attachments/file/{attachment}', [AttachmentController::class, 'show'])->whereNumber('attachment')->name('attachments.show');
+    Route::delete('attachments/file/{attachment}', [AttachmentController::class, 'destroy'])->whereNumber('attachment');
+    Route::get('attachments/{type}/{id}', [AttachmentController::class, 'index'])->where('type', '[a-z0-9-]+');
+    Route::post('attachments/{type}/{id}', [AttachmentController::class, 'store'])->where('type', '[a-z0-9-]+')->middleware('throttle:30,1');
 });
 
 require __DIR__.'/settings.php';
