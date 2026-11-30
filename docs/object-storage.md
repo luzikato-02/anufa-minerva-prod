@@ -52,7 +52,7 @@ dumps older than `BACKUP_KEEP_DAYS` (default 30; the newest is always kept). It 
 02:00 WIB in production, which needs the scheduler cron on the server:
 
 ```
-* * * * * cd /home/anufaroot/deploy/minerva-production && php artisan schedule:run >> /dev/null 2>&1
+* * * * * cd /home/anufaroot/deploy/minerva-prod && php artisan schedule:run >> /dev/null 2>&1
 ```
 
 `pg_dump` must be installed on the server and match the PostgreSQL server's major version.

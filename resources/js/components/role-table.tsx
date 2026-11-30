@@ -68,7 +68,6 @@ const PERMISSION_GROUPS: { label: string; prefix: string }[] = [
     { label: 'Machine Maintenance', prefix: 'machine-maintenance' },
     { label: 'Torque Checks', prefix: 'torque-checks' },
     { label: 'Creel Types', prefix: 'creel-types' },
-    { label: 'Control Plans', prefix: 'control-plans' },
     { label: 'Runtime', prefix: 'runtime' },
     { label: 'Energy', prefix: 'energy' },
     { label: 'Users', prefix: 'users' },

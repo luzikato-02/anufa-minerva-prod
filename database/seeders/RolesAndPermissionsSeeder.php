@@ -41,15 +41,6 @@ class RolesAndPermissionsSeeder extends Seeder
             'torque-checks.delete',
             'creel-types.view',
             'creel-types.manage',
-            'control-plans.view',
-            'control-plans.author',
-            'control-plans.review',
-            'control-plans.approve',
-            'control-plans.settings',
-            // Sign for others and review or release one's own submission; every use is noted in the revision history.
-            'control-plans.override',
-            // Delete a whole plan with its revisions, or replace one with an imported file.
-            'control-plans.delete',
             'users.view',
             'users.manage',
             'roles.manage',
@@ -91,8 +82,6 @@ class RolesAndPermissionsSeeder extends Seeder
                 'torque-checks.delete',
                 'creel-types.view',
                 'creel-types.manage',
-                'control-plans.view',
-                'control-plans.author',
                 'activity-log.view',
                 'ai-chat.use',
                 'reeds.view',
@@ -107,7 +96,6 @@ class RolesAndPermissionsSeeder extends Seeder
                 'machine-maintenance.view',
                 'torque-checks.view',
                 'creel-types.view',
-                'control-plans.view',
                 'activity-log.view',
                 'ai-chat.use',
                 'reeds.view',
@@ -129,18 +117,8 @@ class RolesAndPermissionsSeeder extends Seeder
                 'torque-checks.create',
                 'torque-checks.edit',
                 'creel-types.view',
-                'control-plans.view',
                 'reeds.view',
                 'reeds.operate',
-            ],
-            // Control plan workflow: QA reviews a submitted revision, the approver (mill manager) releases it.
-            'qa-reviewer' => [
-                'control-plans.view',
-                'control-plans.review',
-            ],
-            'approver' => [
-                'control-plans.view',
-                'control-plans.approve',
             ],
         ];
 
