@@ -2,6 +2,7 @@ import {
     ACTION_TITLE,
     ReedActionDialog,
 } from '@/components/reeds/reed-action-dialog';
+import { ReedPhotoStrip } from '@/components/reeds/reed-photos';
 import {
     ReedGradeBadge,
     ReedStatusLabel,
@@ -315,6 +316,9 @@ export function ReedDetailSheet({
                                                     .filter(Boolean)
                                                     .join(' · ')}
                                             </p>
+                                            <ReedPhotoStrip
+                                                photos={m.photos ?? []}
+                                            />
                                         </li>
                                     ))}
                                 </ol>

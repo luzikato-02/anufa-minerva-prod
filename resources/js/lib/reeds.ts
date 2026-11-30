@@ -81,6 +81,14 @@ export interface Reed {
     } | null;
 }
 
+/** A photo kept on a history entry. url is signed and expires after a few minutes. */
+export interface ReedPhoto {
+    id: number;
+    original_name: string;
+    url: string;
+    created_at: string;
+}
+
 export interface ReedMovement {
     id: number;
     type: string;
@@ -96,6 +104,7 @@ export interface ReedMovement {
     from_location?: { id: number; code: string } | null;
     to_location?: { id: number; code: string } | null;
     fabric_style?: { id: number; code: string } | null;
+    photos?: ReedPhoto[];
 }
 
 export interface ReedInspection {
@@ -297,15 +306,22 @@ async function request<T>(
     body?: unknown,
 ): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
+    const isForm = body instanceof FormData;
     if (method !== 'GET') {
         headers['X-XSRF-TOKEN'] = await fetchXsrfToken();
-        headers['Content-Type'] = 'application/json';
+        // The browser sets the multipart boundary itself.
+        if (!isForm) headers['Content-Type'] = 'application/json';
     }
     const res = await fetch(url, {
         method,
         headers,
         credentials: 'include',
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body:
+            body === undefined
+                ? undefined
+                : isForm
+                  ? body
+                  : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -329,6 +345,31 @@ const qs = (
     const s = q.toString();
     return s ? `?${s}` : '';
 };
+
+/**
+ * The fields as multipart form data, plus photos[]. Nulls are left out (the server reads a missing field as
+ * null), booleans become 1/0 and nested objects become key[sub].
+ */
+function withPhotos(fields: Record<string, unknown>, photos: File[]) {
+    const form = new FormData();
+    const add = (key: string, value: unknown) => {
+        if (value === null || value === undefined) return;
+        if (typeof value === 'boolean') form.append(key, value ? '1' : '0');
+        else if (Array.isArray(value)) value.forEach((v) => add(`${key}[]`, v));
+        else if (typeof value === 'object')
+            Object.entries(value as Record<string, unknown>).forEach(([k, v]) =>
+                add(`${key}[${k}]`, v),
+            );
+        else form.append(key, String(value));
+    };
+    Object.entries(fields).forEach(([k, v]) => add(k, v));
+    photos.forEach((p) => form.append('photos[]', p, p.name));
+    return form;
+}
+
+/** Moves that take photos: they go on the history entry the move writes. */
+export const PHOTO_ACTIONS: ReedAction[] = ['issue', 'return', 'inspect'];
+export const MAX_PHOTOS = 6;
 
 const newUuid = () =>
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -380,23 +421,26 @@ export const reedApi = {
         request<{ data: MatchResult }>(
             `/reed-inventory/match${qs({ fabric_style_id: fabricStyleId, loom_number: loomNumber })}`,
         ).then((r) => r.data),
-    receive: (fields: Record<string, unknown>) =>
+    receive: (fields: Record<string, unknown>, photos: File[] = []) =>
         request<{ data: Reed[] }>(
             '/reed-inventory/receipts',
             'POST',
-            fields,
+            photos.length ? withPhotos(fields, photos) : fields,
         ).then((r) => r.data),
     /** Every move carries a fresh client_uuid so a retried request is not logged twice. */
     act: (
         id: number,
         action: ReedAction,
         fields: Record<string, unknown> = {},
-    ) =>
-        request<{ data: Reed }>(
+        photos: File[] = [],
+    ) => {
+        const body = { ...fields, client_uuid: newUuid() };
+        return request<{ data: Reed }>(
             `/reed-inventory/reeds/${id}/${action}`,
             'POST',
-            { ...fields, client_uuid: newUuid() },
-        ).then((r) => r.data),
+            photos.length ? withPhotos(body, photos) : body,
+        ).then((r) => r.data);
+    },
 
     specs: () =>
         request<{ data: ReedSpec[] }>('/reed-inventory/specs').then(

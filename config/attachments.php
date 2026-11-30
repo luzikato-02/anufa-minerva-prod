@@ -28,6 +28,14 @@ return [
     | ],
     */
     'types' => [
+        // Photos taken at a step in a reed's life: received, mounted on a loom, returned, inspected. They are
+        // uploaded with the move itself (ReedActionController / ReedController@receive). Adding or removing
+        // one afterwards needs reeds.manage, since the history is otherwise insert-only.
+        'reed-movement' => [
+            'model' => App\Models\ReedMovement::class,
+            'view' => 'reeds.view',
+            'edit' => 'reeds.manage',
+        ],
     ],
 
 ];

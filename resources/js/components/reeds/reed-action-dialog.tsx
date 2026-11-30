@@ -1,3 +1,4 @@
+import { ReedPhotoPicker } from '@/components/reeds/reed-photos';
 import {
     Field,
     NativeSelect,
@@ -18,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import {
     CHECKS,
     GRADE_META,
+    PHOTO_ACTIONS,
     reedApi,
     type Reed,
     type ReedAction,
@@ -87,6 +89,7 @@ export function ReedActionDialog({
     const [text, setText] = useState(''); // note, defects, work done or scrap reason
     const [date, setDate] = useState(today());
     const [cost, setCost] = useState('');
+    const [photos, setPhotos] = useState<File[]>([]);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -169,7 +172,7 @@ export function ReedActionDialog({
         setBusy(true);
         setError(null);
         try {
-            onDone(await reedApi.act(reed.id, action, body));
+            onDone(await reedApi.act(reed.id, action, body, photos));
         } catch (err) {
             setError((err as Error).message);
         } finally {
@@ -454,6 +457,14 @@ export function ReedActionDialog({
 
                     {action === 'scrap' &&
                         textField('Reason', 'e.g. worn wires beyond repair')}
+
+                    {PHOTO_ACTIONS.includes(action) && (
+                        <ReedPhotoPicker
+                            photos={photos}
+                            onChange={setPhotos}
+                            disabled={busy}
+                        />
+                    )}
 
                     <DialogFooter>
                         <Button

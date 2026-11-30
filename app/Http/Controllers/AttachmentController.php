@@ -3,12 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Attachment;
+use App\Services\AttachmentStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 /**
  * Upload, list, open and delete files attached to records. The record types and the permission each
@@ -42,31 +41,12 @@ class AttachmentController extends Controller
             'files.*' => ['required', 'file', 'mimes:'.implode(',', config('attachments.mimes')), 'max:'.config('attachments.max_kb')],
         ]);
 
-        $diskName = config('attachments.disk');
-        $disk = Storage::disk($diskName);
-        $created = [];
-
-        foreach ($request->file('files') as $file) {
-            // Name and type come from the file's content, never from the client's filename.
-            $mime = $file->getMimeType() ?? 'application/octet-stream';
-            $path = $disk->putFileAs(
-                "attachments/{$type}/{$record->getKey()}",
-                $file,
-                Str::uuid().'.'.($file->extension() ?: 'bin'),
-                ['visibility' => 'private', 'ContentType' => $mime],
-            );
-
-            $created[] = Attachment::create([
-                'attachable_type' => $type,
-                'attachable_id' => $record->getKey(),
-                'disk' => $diskName,
-                'path' => $path,
-                'original_name' => $this->cleanName($file->getClientOriginalName()),
-                'mime_type' => $mime,
-                'size' => $file->getSize(),
-                'uploaded_by' => $request->user()->id,
-            ])->load('uploader:id,name');
-        }
+        $store = new AttachmentStore;
+        $stored = $store->putMany("attachments/{$type}/{$record->getKey()}", $request->file('files'));
+        $created = array_map(
+            fn (Attachment $a) => $a->load('uploader:id,name'),
+            $store->link($type, [$record->getKey()], $stored, $request->user()->id),
+        );
 
         return response()->json(['data' => array_map(fn (Attachment $a) => $this->present($a), $created)], 201);
     }
@@ -104,22 +84,6 @@ class AttachmentController extends Controller
 
     private function present(Attachment $a): array
     {
-        return [
-            'id' => $a->id,
-            'original_name' => $a->original_name,
-            'mime_type' => $a->mime_type,
-            'size' => $a->size,
-            'is_image' => $a->isImage(),
-            'uploaded_by' => $a->uploader?->only(['id', 'name']),
-            'created_at' => $a->created_at,
-            'url' => $a->temporaryUrl(),
-        ];
-    }
-
-    private function cleanName(string $name): string
-    {
-        $name = preg_replace('/[\x00-\x1F\x7F]/u', '', basename(str_replace('\\', '/', $name))) ?? '';
-
-        return Str::limit($name !== '' ? $name : 'file', 200, '');
+        return AttachmentStore::present($a);
     }
 }

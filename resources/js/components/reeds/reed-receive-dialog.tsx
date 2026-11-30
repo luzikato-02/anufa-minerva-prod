@@ -1,3 +1,4 @@
+import { ReedPhotoPicker } from '@/components/reeds/reed-photos';
 import { Field, NativeSelect } from '@/components/reeds/reed-status';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,7 @@ export function ReedReceiveDialog({
         new Date().toISOString().slice(0, 10),
     );
     const [unitCost, setUnitCost] = useState('');
+    const [photos, setPhotos] = useState<File[]>([]);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -53,17 +55,20 @@ export function ReedReceiveDialog({
         setBusy(true);
         setError(null);
         try {
-            const reeds = await reedApi.receive({
-                reed_spec_id: Number(specId),
-                ...(mode === 'auto'
-                    ? { quantity: Number(quantity) }
-                    : { serials: serialList }),
-                location_id: locationId ? Number(locationId) : null,
-                supplier: supplier.trim() || null,
-                po_no: poNo.trim() || null,
-                received_on: receivedOn || null,
-                unit_cost: unitCost.trim() === '' ? null : Number(unitCost),
-            });
+            const reeds = await reedApi.receive(
+                {
+                    reed_spec_id: Number(specId),
+                    ...(mode === 'auto'
+                        ? { quantity: Number(quantity) }
+                        : { serials: serialList }),
+                    location_id: locationId ? Number(locationId) : null,
+                    supplier: supplier.trim() || null,
+                    po_no: poNo.trim() || null,
+                    received_on: receivedOn || null,
+                    unit_cost: unitCost.trim() === '' ? null : Number(unitCost),
+                },
+                photos,
+            );
             onDone(reeds);
         } catch (err) {
             setError((err as Error).message);
@@ -206,6 +211,13 @@ export function ReedReceiveDialog({
                             />
                         </Field>
                     </div>
+
+                    <ReedPhotoPicker
+                        photos={photos}
+                        onChange={setPhotos}
+                        disabled={busy}
+                        label="Photos of the delivery (optional)"
+                    />
 
                     <DialogFooter>
                         <Button

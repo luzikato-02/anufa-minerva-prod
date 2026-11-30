@@ -9,6 +9,7 @@ use App\Models\ReedLocation;
 use App\Models\ReedMovement;
 use App\Models\ReedSpec;
 use App\Services\Reeds\ReedLifecycle;
+use App\Services\Reeds\ReedPhotos;
 use BaconQrCode\Renderer\Color\Rgb;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
@@ -105,14 +106,17 @@ class ReedController extends Controller
     public function show(int $id): JsonResponse
     {
         $reed = Reed::with(['spec', 'location:id,code,zone', 'fabricStyle:id,code,description'])->findOrFail($id);
+        $movements = $reed->movements()
+            ->with(['user:id,name', 'fromLocation:id,code', 'toLocation:id,code', 'fabricStyle:id,code'])
+            ->orderByDesc('occurred_at')->orderByDesc('id')->limit(300)->get();
+        $photos = ReedPhotos::forMovements($movements);
+        $movements->each(fn (ReedMovement $m) => $m->setAttribute('photos', $photos->get($m->id, [])));
 
         return response()->json([
             'status' => 'success',
             'data' => [
                 'reed' => $reed,
-                'movements' => $reed->movements()
-                    ->with(['user:id,name', 'fromLocation:id,code', 'toLocation:id,code', 'fabricStyle:id,code'])
-                    ->orderByDesc('occurred_at')->orderByDesc('id')->limit(300)->get(),
+                'movements' => $movements,
                 'inspections' => $reed->inspections()->with('user:id,name')->orderByDesc('inspected_at')->get(),
                 'repairs' => $reed->repairs()->orderByDesc('sent_on')->orderByDesc('id')->get(),
             ],
@@ -167,7 +171,7 @@ class ReedController extends Controller
 
     public function receive(Request $request): JsonResponse
     {
-        $validated = $request->validate([
+        $validated = $request->validate(ReedPhotos::rules() + [
             'reed_spec_id' => 'required|integer|exists:reed_specs,id',
             'quantity' => 'required_without:serials|nullable|integer|min:1|max:200',
             'serials' => 'nullable|array|max:200',
@@ -181,13 +185,15 @@ class ReedController extends Controller
         ]);
 
         $serials = array_values(array_filter(array_map('trim', $validated['serials'] ?? [])));
-        $reeds = ReedLifecycle::as($request->user())->receive(
+        // Receipt photos (the delivery, the packing slip) are stored once and shown on every reed in the receipt.
+        $life = ReedLifecycle::as($request->user());
+        $reeds = ReedPhotos::record($request, $life, fn () => $life->receive(
             ReedSpec::findOrFail($validated['reed_spec_id']),
             (int) ($validated['quantity'] ?? 0),
             $serials,
             $validated,
             isset($validated['location_id']) ? ReedLocation::find($validated['location_id']) : null,
-        );
+        ));
 
         return response()->json(['status' => 'success', 'data' => $reeds->values()], 201);
     }

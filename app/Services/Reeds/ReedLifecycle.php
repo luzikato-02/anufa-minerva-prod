@@ -27,7 +27,21 @@ class ReedLifecycle
     /** Grades a reed may be issued with. */
     private const USABLE = ['A', 'B'];
 
+    /** @var list<ReedMovement> The movements the last call wrote, or the one it replayed for a seen client_uuid. */
+    private array $movements = [];
+
     public function __construct(private readonly ?User $user = null) {}
+
+    /**
+     * The movements the last call wrote (one per reed for a receipt), so the caller can link photos to them.
+     * For a replayed client_uuid it is the movement written the first time.
+     *
+     * @return list<ReedMovement>
+     */
+    public function movements(): array
+    {
+        return $this->movements;
+    }
 
     public static function as(?User $user): self
     {
@@ -42,6 +56,8 @@ class ReedLifecycle
      */
     public function receive(ReedSpec $spec, int $quantity, array $serials, array $receipt, ?ReedLocation $location): Collection
     {
+        $this->movements = [];
+
         return DB::transaction(function () use ($spec, $quantity, $serials, $receipt, $location) {
             $count = $serials ? count($serials) : $quantity;
             $reeds = collect();
@@ -256,7 +272,10 @@ class ReedLifecycle
      */
     private function apply(int $reedId, string $type, ?string $clientUuid, callable $change): Reed
     {
+        $this->movements = [];
         if ($clientUuid && ($seen = ReedMovement::where('client_uuid', $clientUuid)->first())) {
+            $this->movements = [$seen];
+
             return Reed::findOrFail($seen->reed_id);
         }
 
@@ -274,7 +293,7 @@ class ReedLifecycle
 
     private function log(Reed $reed, string $type, ?string $fromStatus, ?int $fromLocation, array $extra): void
     {
-        ReedMovement::create([
+        $this->movements[] = ReedMovement::create([
             'reed_id' => $reed->id,
             'type' => $type,
             'from_status' => $fromStatus,

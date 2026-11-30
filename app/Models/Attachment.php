@@ -26,9 +26,13 @@ class Attachment extends Model
 
     protected static function booted(): void
     {
-        // Remove the stored object with the row. A failure is logged by the disk ("report" => true)
-        // rather than blocking the delete, so a missing object never strands a row.
+        // Remove the stored object with the last row that uses it (one goods-receipt photo is linked to every
+        // reed in the receipt). A failure is logged by the disk ("report" => true) rather than blocking the
+        // delete, so a missing object never strands a row.
         static::deleted(function (self $attachment) {
+            if (static::where('disk', $attachment->disk)->where('path', $attachment->path)->exists()) {
+                return;
+            }
             try {
                 Storage::disk($attachment->disk)->delete($attachment->path);
             } catch (\Throwable $e) {
