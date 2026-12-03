@@ -23,7 +23,7 @@ class ReedActionController extends Controller
     {
         $data = $request->validate(self::UUID + [
             'loom_number' => 'nullable|string|max:50',
-            'fabric_style_id' => 'nullable|integer|exists:reed_fabric_styles,id',
+            'fabric_style' => 'nullable|string|max:100',
             'note' => 'nullable|string|max:255',
         ]);
 
@@ -41,7 +41,7 @@ class ReedActionController extends Controller
     {
         $data = $request->validate(self::UUID + ReedPhotos::rules() + [
             'loom_number' => 'required|string|max:50',
-            'fabric_style_id' => 'nullable|integer|exists:reed_fabric_styles,id',
+            'fabric_style' => 'nullable|string|max:100',
             'order_no' => 'nullable|string|max:100',
             'note' => 'nullable|string|max:255',
         ]);
@@ -124,7 +124,7 @@ class ReedActionController extends Controller
     {
         return response()->json([
             'status' => 'success',
-            'data' => $reed->fresh(['spec:id,code', 'location:id,code', 'fabricStyle:id,code']),
+            'data' => $reed->fresh(['spec:id,code', 'location:id,code']),
         ]);
     }
 }

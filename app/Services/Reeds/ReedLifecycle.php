@@ -3,7 +3,6 @@
 namespace App\Services\Reeds;
 
 use App\Models\Reed;
-use App\Models\ReedFabricStyle;
 use App\Models\ReedInspection;
 use App\Models\ReedLocation;
 use App\Models\ReedMovement;
@@ -93,15 +92,14 @@ class ReedLifecycle
         return $this->apply($reedId, 'reserve', $clientUuid, function (Reed $reed) use ($data) {
             $this->expect($reed, [Reed::IN_STOCK], 'reserve');
             $this->expectUsable($reed);
-            $style = $this->styleFor($reed, $data['fabric_style_id'] ?? null);
             $reed->fill([
                 'status' => Reed::RESERVED,
                 'reserved_at' => now(),
                 'loom_number' => $data['loom_number'] ?? null,
-                'fabric_style_id' => $style?->id,
+                'fabric_style' => self::style($data),
             ]);
 
-            return ['loom_number' => $reed->loom_number, 'fabric_style_id' => $style?->id, 'note' => $data['note'] ?? null];
+            return ['loom_number' => $reed->loom_number, 'fabric_style' => $reed->fabric_style, 'note' => $data['note'] ?? null];
         });
     }
 
@@ -109,7 +107,7 @@ class ReedLifecycle
     {
         return $this->apply($reedId, 'release', $clientUuid, function (Reed $reed) use ($note) {
             $this->expect($reed, [Reed::RESERVED], 'release');
-            $reed->fill(['status' => Reed::IN_STOCK, 'reserved_at' => null, 'loom_number' => null, 'fabric_style_id' => null]);
+            $reed->fill(['status' => Reed::IN_STOCK, 'reserved_at' => null, 'loom_number' => null, 'fabric_style' => null]);
 
             return ['note' => $note];
         });
@@ -125,11 +123,11 @@ class ReedLifecycle
             if ($mounted) {
                 throw new ReedTransitionException("Reed {$mounted->serial_no} is still on loom {$loom}. Return it first.");
             }
-            $style = $this->styleFor($reed, $data['fabric_style_id'] ?? null);
             $reed->fill([
                 'status' => Reed::ON_LOOM,
                 'loom_number' => $loom,
-                'fabric_style_id' => $style?->id,
+                // Mounting without a style keeps the one it was reserved for.
+                'fabric_style' => self::style($data) ?? $reed->fabric_style,
                 'order_no' => $data['order_no'] ?? null,
                 'mounted_at' => now(),
                 'reserved_at' => null,
@@ -137,7 +135,7 @@ class ReedLifecycle
                 'issue_count' => $reed->issue_count + 1,
             ]);
 
-            return ['loom_number' => $loom, 'fabric_style_id' => $style?->id, 'order_no' => $reed->order_no, 'note' => $data['note'] ?? null];
+            return ['loom_number' => $loom, 'fabric_style' => $reed->fabric_style, 'order_no' => $reed->order_no, 'note' => $data['note'] ?? null];
         });
     }
 
@@ -151,7 +149,7 @@ class ReedLifecycle
             $days = $reed->mounted_at ? max(1, intdiv($minutes + 1439, 1440)) : 0;
             $extra = [
                 'loom_number' => $reed->loom_number,
-                'fabric_style_id' => $reed->fabric_style_id,
+                'fabric_style' => $reed->fabric_style,
                 'order_no' => $reed->order_no,
                 'meters' => $meters,
                 'note' => $data['note'] ?? null,
@@ -161,7 +159,7 @@ class ReedLifecycle
                 'meters_woven' => $reed->meters_woven + $meters,
                 'days_mounted' => $reed->days_mounted + $days,
                 'loom_number' => null,
-                'fabric_style_id' => null,
+                'fabric_style' => null,
                 'order_no' => null,
                 'mounted_at' => null,
                 'location_id' => $data['location_id'] ?? null,
@@ -258,7 +256,7 @@ class ReedLifecycle
                 throw new ReedTransitionException("Reed {$reed->serial_no} is on loom {$reed->loom_number}. Return it before scrapping.");
             }
             $this->expect($reed, array_diff(Reed::STATUSES, [Reed::SCRAPPED, Reed::ON_LOOM]), 'scrap');
-            $reed->fill(['status' => Reed::SCRAPPED, 'grade' => 'X', 'location_id' => null, 'loom_number' => null, 'fabric_style_id' => null, 'reserved_at' => null]);
+            $reed->fill(['status' => Reed::SCRAPPED, 'grade' => 'X', 'location_id' => null, 'loom_number' => null, 'fabric_style' => null, 'reserved_at' => null]);
 
             return ['note' => $reason];
         });
@@ -301,7 +299,7 @@ class ReedLifecycle
             'from_location_id' => $fromLocation,
             'to_location_id' => $extra['to_location_id'] ?? $reed->location_id,
             'loom_number' => $extra['loom_number'] ?? null,
-            'fabric_style_id' => $extra['fabric_style_id'] ?? null,
+            'fabric_style' => $extra['fabric_style'] ?? null,
             'order_no' => $extra['order_no'] ?? null,
             'meters' => $extra['meters'] ?? null,
             'note' => isset($extra['note']) ? Str::limit((string) $extra['note'], 250) : null,
@@ -327,18 +325,11 @@ class ReedLifecycle
         }
     }
 
-    /** The style, checked against the reed's spec when the style names one. */
-    private function styleFor(Reed $reed, mixed $styleId): ?ReedFabricStyle
+    /** The fabric style as typed, or null when left blank. */
+    private static function style(array $data): ?string
     {
-        if (! $styleId) {
-            return null;
-        }
-        $style = ReedFabricStyle::with('reedSpec')->findOrFail($styleId);
-        if ($style->reed_spec_id && $style->reed_spec_id !== $reed->reed_spec_id) {
-            $needs = $style->reedSpec?->code ?? 'another spec';
-            throw new ReedTransitionException("Style {$style->code} needs reed spec {$needs}; reed {$reed->serial_no} is a different spec.");
-        }
+        $style = trim((string) ($data['fabric_style'] ?? ''));
 
-        return $style;
+        return $style === '' ? null : $style;
     }
 }

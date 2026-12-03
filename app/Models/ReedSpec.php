@@ -16,7 +16,7 @@ class ReedSpec extends Model
     use LogsActivity;
 
     protected $fillable = [
-        'code', 'dents_per_10cm', 'width_mm', 'total_hole', 'height_mm', 'reed_type', 'machine_type',
+        'code', 'description', 'dents_per_10cm', 'width_mm', 'total_hole', 'height_mm', 'reed_type', 'machine_type',
         'wire_profile', 'wire_thickness_mm', 'wire_material', 'min_stock', 'notes',
     ];
 
@@ -27,11 +27,6 @@ class ReedSpec extends Model
     public function reeds(): HasMany
     {
         return $this->hasMany(Reed::class);
-    }
-
-    public function fabricStyles(): HasMany
-    {
-        return $this->hasMany(ReedFabricStyle::class);
     }
 
     public function getActivitylogOptions(): LogOptions

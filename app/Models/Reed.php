@@ -35,7 +35,7 @@ class Reed extends Model
     public const GRADES = ['A', 'B', 'C', 'X'];
 
     protected $fillable = [
-        'serial_no', 'reed_spec_id', 'status', 'grade', 'location_id', 'loom_number', 'fabric_style_id',
+        'serial_no', 'reed_spec_id', 'status', 'grade', 'location_id', 'loom_number', 'fabric_style',
         'order_no', 'mounted_at', 'reserved_at', 'supplier', 'po_no', 'received_on', 'unit_cost',
         'meters_woven', 'days_mounted', 'issue_count', 'repair_count', 'last_inspected_at', 'notes',
     ];
@@ -43,7 +43,6 @@ class Reed extends Model
     protected $casts = [
         'reed_spec_id' => 'integer',
         'location_id' => 'integer',
-        'fabric_style_id' => 'integer',
         'mounted_at' => 'datetime',
         'reserved_at' => 'datetime',
         'received_on' => 'date:Y-m-d',
@@ -63,11 +62,6 @@ class Reed extends Model
     public function location(): BelongsTo
     {
         return $this->belongsTo(ReedLocation::class, 'location_id');
-    }
-
-    public function fabricStyle(): BelongsTo
-    {
-        return $this->belongsTo(ReedFabricStyle::class, 'fabric_style_id');
     }
 
     public function movements(): HasMany

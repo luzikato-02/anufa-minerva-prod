@@ -21,6 +21,7 @@ class ReedSpecSpreadsheet
     /** Column heading => field. The heading is what the template shows; matching ignores case, spaces and "*". */
     public const COLUMNS = [
         'Code *' => 'code',
+        'Description' => 'description',
         'Dents per 10 cm' => 'dents_per_10cm',
         'Overall width' => 'width_mm',
         'Total hole' => 'total_hole',
@@ -36,7 +37,7 @@ class ReedSpecSpreadsheet
 
     private const EXAMPLE_NOTE = 'Example row: delete before importing';
 
-    private const EXAMPLE = ['RD-90-1600', '90', '1600 mm', '14400', '120 mm', 'Profile (air-jet)', 'Air-jet loom', 'Flat', '0.30 mm', 'Stainless', '3', self::EXAMPLE_NOTE];
+    private const EXAMPLE = ['RD-90-1600', 'Air-jet reed for 90-dent cotton', '90', '1600 mm', '14400', '120 mm', 'Profile (air-jet)', 'Air-jet loom', 'Flat', '0.30 mm', 'Stainless', '3', self::EXAMPLE_NOTE];
 
     public const MAX_ROWS = 2000;
 

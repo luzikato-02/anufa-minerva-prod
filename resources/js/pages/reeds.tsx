@@ -135,7 +135,9 @@ export default function Reeds() {
         reedApi
             .options()
             .then(setOptions)
-            .catch(() => setOptions({ specs: [], styles: [], locations: [] }));
+            .catch(() =>
+                setOptions({ specs: [], recent_styles: [], locations: [] }),
+            );
     }, []);
     useEffect(
         () => setPageNo(1),
@@ -313,7 +315,7 @@ export default function Reeds() {
                                 onClick={() => setMatching(true)}
                             >
                                 <SearchIcon />
-                                Find for style
+                                Find for spec
                             </Button>
                             {can('reeds.operate') && (
                                 <Button
@@ -604,7 +606,7 @@ export default function Reeds() {
                                             )}
                                         </TableCell>
                                         <TableCell className="whitespace-nowrap">
-                                            {r.fabric_style?.code ?? (
+                                            {r.fabric_style ?? (
                                                 <span className="text-muted-foreground">
                                                     —
                                                 </span>

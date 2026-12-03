@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\Reed;
-use App\Models\ReedFabricStyle;
 use App\Models\ReedLocation;
 use App\Models\ReedSpec;
 use App\Models\User;
@@ -36,14 +35,13 @@ class ReedInventoryTest extends TestCase
         return $this->user(['reeds.view', 'reeds.operate', 'reeds.manage']);
     }
 
-    /** @return array{0: ReedSpec, 1: ReedFabricStyle, 2: ReedLocation} */
+    /** @return array{0: ReedSpec, 1: null, 2: ReedLocation} */
     private function masterData(): array
     {
         $spec = ReedSpec::create(['code' => 'RD-90', 'dents_per_10cm' => 90, 'width_mm' => 1600, 'reed_type' => 'flat', 'min_stock' => 3]);
-        $style = ReedFabricStyle::create(['code' => 'NY1400', 'reed_spec_id' => $spec->id, 'is_active' => true]);
         $location = ReedLocation::create(['code' => 'R01-S01']);
 
-        return [$spec, $style, $location];
+        return [$spec, null, $location];
     }
 
     private function receive(User $user, ReedSpec $spec, ReedLocation $location, int $quantity = 1): array
@@ -87,17 +85,20 @@ class ReedInventoryTest extends TestCase
 
     public function test_full_loop_issue_return_inspect_back_to_stock_with_wear(): void
     {
-        [$spec, $style, $location] = $this->masterData();
+        [$spec, , $location] = $this->masterData();
         $user = $this->operator();
         $id = $this->receive($user, $spec, $location)[0]['id'];
 
-        $this->actingAs($user)->getJson("/reed-inventory/match?fabric_style_id={$style->id}")
-            ->assertOk()->assertJsonPath('data.candidates.0.id', $id);
+        $this->actingAs($user)->getJson("/reed-inventory/match?reed_spec_id={$spec->id}")
+            ->assertOk()->assertJsonPath('data.candidates.0.id', $id)->assertJsonPath('data.spec.code', 'RD-90');
 
-        $this->actingAs($user)->postJson("/reed-inventory/reeds/{$id}/reserve", ['fabric_style_id' => $style->id, 'loom_number' => 'L-27'])
-            ->assertOk()->assertJsonPath('data.status', 'reserved');
-        $this->actingAs($user)->postJson("/reed-inventory/reeds/{$id}/issue", ['loom_number' => 'L-27', 'fabric_style_id' => $style->id, 'order_no' => 'PO-9'])
-            ->assertOk()->assertJsonPath('data.status', 'on_loom')->assertJsonPath('data.location_id', null);
+        // The style is free text; mounting without one keeps the style it was reserved for.
+        $this->actingAs($user)->postJson("/reed-inventory/reeds/{$id}/reserve", ['fabric_style' => ' NY1400 ', 'loom_number' => 'L-27'])
+            ->assertOk()->assertJsonPath('data.status', 'reserved')->assertJsonPath('data.fabric_style', 'NY1400');
+        $this->actingAs($user)->postJson("/reed-inventory/reeds/{$id}/issue", ['loom_number' => 'L-27', 'order_no' => 'PO-9'])
+            ->assertOk()->assertJsonPath('data.status', 'on_loom')->assertJsonPath('data.location_id', null)
+            ->assertJsonPath('data.fabric_style', 'NY1400');
+        $this->actingAs($user)->getJson('/reed-inventory/options')->assertOk()->assertJsonPath('data.recent_styles', ['NY1400']);
 
         $this->travel(3)->days();
         $this->actingAs($user)->postJson("/reed-inventory/reeds/{$id}/return", ['meters_woven' => 12500])
@@ -114,6 +115,8 @@ class ReedInventoryTest extends TestCase
         $this->assertSame(3, $reed->days_mounted);
         $this->assertSame(1, $reed->issue_count);
         $this->assertSame('B', $reed->grade);
+        $this->assertNull($reed->fabric_style);
+        $this->assertSame('NY1400', $reed->movements()->where('type', 'issue')->value('fabric_style'));
         $this->assertSame(
             ['receive', 'reserve', 'issue', 'return', 'inspect'],
             $reed->movements()->orderBy('id')->pluck('type')->all(),
@@ -125,7 +128,7 @@ class ReedInventoryTest extends TestCase
 
     public function test_illegal_moves_are_refused_with_409(): void
     {
-        [$spec, $style, $location] = $this->masterData();
+        [$spec, , $location] = $this->masterData();
         $user = $this->manager();
         [$a, $b] = $this->receive($user, $spec, $location, 2);
 
@@ -139,11 +142,6 @@ class ReedInventoryTest extends TestCase
 
         // Can't scrap a reed on a loom.
         $this->actingAs($user)->postJson("/reed-inventory/reeds/{$a['id']}/scrap", ['reason' => 'worn'])->assertStatus(409);
-
-        // A style for another spec is refused.
-        $other = ReedSpec::create(['code' => 'RD-100', 'dents_per_10cm' => 100, 'width_mm' => 1600, 'reed_type' => 'flat', 'min_stock' => 0]);
-        $otherStyle = ReedFabricStyle::create(['code' => 'PET', 'reed_spec_id' => $other->id]);
-        $this->actingAs($user)->postJson("/reed-inventory/reeds/{$b['id']}/reserve", ['fabric_style_id' => $otherStyle->id])->assertStatus(409);
     }
 
     public function test_grade_c_goes_through_quarantine_and_repair_back_to_inspection(): void
@@ -209,7 +207,7 @@ class ReedInventoryTest extends TestCase
         ])->assertUnprocessable();
 
         $location = $this->actingAs($user)->postJson('/reed-inventory/locations', ['code' => 'R02-S01', 'zone' => 'Rack 2'])->assertCreated()->json('data');
-        $this->actingAs($user)->postJson('/reed-inventory/styles', ['code' => 'PET-1', 'reed_spec_id' => $spec['id']])->assertCreated();
+        $this->actingAs($user)->postJson('/reed-inventory/styles', ['code' => 'PET-1'])->assertNotFound();
 
         $this->actingAs($user)->postJson('/reed-inventory/receipts', ['reed_spec_id' => $spec['id'], 'serials' => ['K-001'], 'location_id' => $location['id']])
             ->assertCreated()->assertJsonPath('data.0.serial_no', 'K-001');
@@ -223,8 +221,9 @@ class ReedInventoryTest extends TestCase
         $user = $this->manager();
         $this->actingAs($user)->postJson('/reed-inventory/specs', [
             'code' => 'RD-X', 'dents_per_10cm' => '90/10cm', 'width_mm' => '1600 mm', 'reed_type' => 'Profile 2',
-            'wire_thickness_mm' => '0.3 mm', 'height_mm' => 'standard',
+            'wire_thickness_mm' => '0.3 mm', 'height_mm' => 'standard', 'description' => '  Air-jet reed for denim  ',
         ])->assertCreated()
+            ->assertJsonPath('data.description', 'Air-jet reed for denim')
             ->assertJsonPath('data.dents_per_10cm', '90/10cm')
             ->assertJsonPath('data.width_mm', '1600 mm')
             ->assertJsonPath('data.reed_type', 'Profile 2');
@@ -248,7 +247,7 @@ class ReedInventoryTest extends TestCase
         $path = tempnam(sys_get_temp_dir(), 'tpl').'.xlsx';
         file_put_contents($path, $res->streamedContent());
         $sheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($path)->getSheetByName('Specs');
-        $sheet->fromArray(['RD-NEW', '100', '1800 mm', null, null, 'Flat', 'Rapier', null, null, 'Steel', '2', null], null, 'A3');
+        $sheet->fromArray(['RD-NEW', 'Rapier reed for polyester', '100', '1800 mm', null, null, 'Flat', 'Rapier', null, null, 'Steel', '2', null], null, 'A3');
         (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($sheet->getParent()))->save($path);
 
         $file = new UploadedFile($path, 'specs.xlsx', null, null, true);
@@ -258,6 +257,7 @@ class ReedInventoryTest extends TestCase
         // The template's example row is ignored; only the filled-in row lands.
         $this->assertSame(['RD-NEW'], ReedSpec::pluck('code')->all());
         $spec = ReedSpec::firstWhere('code', 'RD-NEW');
+        $this->assertSame('Rapier reed for polyester', $spec->description);
         $this->assertSame('100', $spec->dents_per_10cm);
         $this->assertSame('1800 mm', $spec->width_mm);
         $this->assertSame('Rapier', $spec->machine_type);

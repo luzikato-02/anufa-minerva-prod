@@ -68,9 +68,7 @@ export function ReedActionDialog({
     onDone: (reed: Reed) => void;
 }) {
     const [loom, setLoom] = useState(reed.loom_number ?? '');
-    const [styleId, setStyleId] = useState(
-        reed.fabric_style_id ? String(reed.fabric_style_id) : '',
-    );
+    const [style, setStyle] = useState(reed.fabric_style ?? '');
     const [orderNo, setOrderNo] = useState(reed.order_no ?? '');
     const [meters, setMeters] = useState('');
     const [locationId, setLocationId] = useState(
@@ -93,9 +91,7 @@ export function ReedActionDialog({
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const styles = (options?.styles ?? []).filter(
-        (s) => !s.reed_spec_id || s.reed_spec_id === reed.reed_spec_id,
-    );
+    const recentStyles = options?.recent_styles ?? [];
     const locations = options?.locations ?? [];
     const needsLocation =
         action === 'inspect' && (grade === 'A' || grade === 'B') && !locationId;
@@ -107,7 +103,7 @@ export function ReedActionDialog({
             case 'reserve':
                 return {
                     loom_number: loom.trim() || null,
-                    fabric_style_id: id(styleId),
+                    fabric_style: style.trim() || null,
                     note: text || null,
                 };
             case 'release':
@@ -116,7 +112,7 @@ export function ReedActionDialog({
                 if (!loom.trim()) return 'Enter the loom number.';
                 return {
                     loom_number: loom.trim(),
-                    fabric_style_id: id(styleId),
+                    fabric_style: style.trim() || null,
                     order_no: orderNo.trim() || null,
                     note: text || null,
                 };
@@ -271,26 +267,25 @@ export function ReedActionDialog({
                                 label="Fabric style"
                                 htmlFor="ra-style"
                                 hint={
-                                    styles.length === 0
-                                        ? 'No style is set up for this spec yet.'
+                                    recentStyles.length
+                                        ? 'Type any style, or pick one used before.'
                                         : undefined
                                 }
                             >
-                                <NativeSelect
+                                <Input
                                     id="ra-style"
-                                    value={styleId}
-                                    onChange={setStyleId}
-                                >
-                                    <option value="">— none —</option>
-                                    {styles.map((s) => (
-                                        <option key={s.id} value={s.id}>
-                                            {s.code}
-                                            {s.description
-                                                ? ` · ${s.description}`
-                                                : ''}
-                                        </option>
+                                    value={style}
+                                    maxLength={100}
+                                    list="ra-style-options"
+                                    autoComplete="off"
+                                    placeholder="e.g. NY1400"
+                                    onChange={(e) => setStyle(e.target.value)}
+                                />
+                                <datalist id="ra-style-options">
+                                    {recentStyles.map((s) => (
+                                        <option key={s} value={s} />
                                     ))}
-                                </NativeSelect>
+                                </datalist>
                             </Field>
                             {textField('Note')}
                         </>

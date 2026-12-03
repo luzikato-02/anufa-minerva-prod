@@ -143,7 +143,7 @@ export function ReedDetailSheet({
                                         <>
                                             {' '}
                                             running style{' '}
-                                            <b>{reed.fabric_style.code}</b>
+                                            <b>{reed.fabric_style}</b>
                                         </>
                                     )}
                                     {reed.order_no && (
@@ -163,8 +163,7 @@ export function ReedDetailSheet({
                                     )}
                                     {reed.fabric_style && (
                                         <>
-                                            , style{' '}
-                                            <b>{reed.fabric_style.code}</b>
+                                            , style <b>{reed.fabric_style}</b>
                                         </>
                                     )}{' '}
                                     since {fmtDate(reed.reserved_at, true)}
@@ -301,7 +300,7 @@ export function ReedDetailSheet({
                                                     m.loom_number &&
                                                         `Loom ${m.loom_number}`,
                                                     m.fabric_style &&
-                                                        `style ${m.fabric_style.code}`,
+                                                        `style ${m.fabric_style}`,
                                                     m.order_no &&
                                                         `order ${m.order_no}`,
                                                     m.meters !== null &&

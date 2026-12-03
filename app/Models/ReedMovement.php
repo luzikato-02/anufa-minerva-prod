@@ -10,7 +10,7 @@ class ReedMovement extends Model
 {
     protected $fillable = [
         'reed_id', 'type', 'from_status', 'to_status', 'from_location_id', 'to_location_id', 'loom_number',
-        'fabric_style_id', 'order_no', 'meters', 'note', 'client_uuid', 'user_id', 'occurred_at',
+        'fabric_style', 'order_no', 'meters', 'note', 'client_uuid', 'user_id', 'occurred_at',
     ];
 
     protected $casts = [
@@ -37,10 +37,5 @@ class ReedMovement extends Model
     public function toLocation(): BelongsTo
     {
         return $this->belongsTo(ReedLocation::class, 'to_location_id');
-    }
-
-    public function fabricStyle(): BelongsTo
-    {
-        return $this->belongsTo(ReedFabricStyle::class, 'fabric_style_id');
     }
 }

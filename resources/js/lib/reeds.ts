@@ -16,6 +16,7 @@ export type ReedGrade = 'A' | 'B' | 'C' | 'X';
 export interface ReedSpec {
     id: number;
     code: string;
+    description: string | null;
     dents_per_10cm: string | null;
     width_mm: string | null;
     total_hole: string | null;
@@ -29,16 +30,6 @@ export interface ReedSpec {
     notes: string | null;
     reeds_count?: number;
     active_reeds_count?: number;
-}
-
-export interface FabricStyle {
-    id: number;
-    code: string;
-    description: string | null;
-    reed_spec_id: number | null;
-    ends_per_10cm?: number | null;
-    is_active?: boolean;
-    reed_spec?: { id: number; code: string } | null;
 }
 
 export interface ReedLocation {
@@ -57,7 +48,8 @@ export interface Reed {
     grade: ReedGrade;
     location_id: number | null;
     loom_number: string | null;
-    fabric_style_id: number | null;
+    /** Free text, as typed when the reed was reserved or mounted. */
+    fabric_style: string | null;
     order_no: string | null;
     mounted_at: string | null;
     reserved_at: string | null;
@@ -74,11 +66,6 @@ export interface Reed {
     updated_at: string;
     spec?: Partial<ReedSpec> & { id: number; code: string };
     location?: { id: number; code: string; zone?: string | null } | null;
-    fabric_style?: {
-        id: number;
-        code: string;
-        description?: string | null;
-    } | null;
 }
 
 /** A photo kept on a history entry. url is signed and expires after a few minutes. */
@@ -103,7 +90,7 @@ export interface ReedMovement {
     reed?: { id: number; serial_no: string };
     from_location?: { id: number; code: string } | null;
     to_location?: { id: number; code: string } | null;
-    fabric_style?: { id: number; code: string } | null;
+    fabric_style: string | null;
     photos?: ReedPhoto[];
 }
 
@@ -151,17 +138,25 @@ export interface ReedStats {
 export interface ReedOptions {
     specs: Pick<
         ReedSpec,
-        'id' | 'code' | 'dents_per_10cm' | 'width_mm' | 'reed_type'
+        | 'id'
+        | 'code'
+        | 'description'
+        | 'dents_per_10cm'
+        | 'width_mm'
+        | 'reed_type'
     >[];
-    styles: FabricStyle[];
+    /** Styles typed lately, newest first: suggestions for the free-text field. */
+    recent_styles: string[];
     locations: ReedLocation[];
 }
 
 export interface MatchResult {
-    style: FabricStyle;
     spec: ReedSpec;
     candidates: Reed[];
-    reserved: Pick<Reed, 'id' | 'serial_no' | 'loom_number' | 'reserved_at'>[];
+    reserved: Pick<
+        Reed,
+        'id' | 'serial_no' | 'loom_number' | 'fabric_style' | 'reserved_at'
+    >[];
     mounted_on_loom: Pick<Reed, 'id' | 'serial_no'> | null;
 }
 
@@ -417,9 +412,9 @@ export const reedApi = {
         request<{ data: ReedMovement[] }>('/reed-inventory/movements').then(
             (r) => r.data,
         ),
-    match: (fabricStyleId: number, loomNumber?: string) =>
+    match: (specId: number, loomNumber?: string) =>
         request<{ data: MatchResult }>(
-            `/reed-inventory/match${qs({ fabric_style_id: fabricStyleId, loom_number: loomNumber })}`,
+            `/reed-inventory/match${qs({ reed_spec_id: specId, loom_number: loomNumber })}`,
         ).then((r) => r.data),
     receive: (fields: Record<string, unknown>, photos: File[] = []) =>
         request<{ data: Reed[] }>(
@@ -446,16 +441,12 @@ export const reedApi = {
         request<{ data: ReedSpec[] }>('/reed-inventory/specs').then(
             (r) => r.data,
         ),
-    styles: () =>
-        request<{ data: FabricStyle[] }>('/reed-inventory/styles').then(
-            (r) => r.data,
-        ),
     locations: () =>
         request<{ data: ReedLocation[] }>('/reed-inventory/locations').then(
             (r) => r.data,
         ),
     save: (
-        kind: 'specs' | 'styles' | 'locations',
+        kind: 'specs' | 'locations',
         id: number | null,
         fields: Record<string, unknown>,
     ) =>
@@ -464,7 +455,7 @@ export const reedApi = {
             id ? 'PATCH' : 'POST',
             fields,
         ),
-    remove: (kind: 'specs' | 'styles' | 'locations', id: number) =>
+    remove: (kind: 'specs' | 'locations', id: number) =>
         request(`/reed-inventory/${kind}/${id}`, 'DELETE'),
 };
 

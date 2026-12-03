@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Reeds;
 
 use App\Http\Controllers\Controller;
 use App\Models\Reed;
-use App\Models\ReedFabricStyle;
 use App\Models\ReedLocation;
 use App\Models\ReedMovement;
 use App\Models\ReedSpec;
@@ -22,7 +21,7 @@ use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
-/** Reed inventory: list, detail with history, the style match, receipts and labels. */
+/** Reed inventory: list, detail with history, finding a reed for a spec, receipts and labels. */
 class ReedController extends Controller
 {
     public function page(): Response
@@ -32,7 +31,7 @@ class ReedController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $query = Reed::query()->with(['spec:id,code,dents_per_10cm,width_mm', 'location:id,code', 'fabricStyle:id,code']);
+        $query = Reed::query()->with(['spec:id,code,description,dents_per_10cm,width_mm', 'location:id,code']);
 
         if ($statuses = array_filter(explode(',', (string) $request->input('status')))) {
             $query->whereIn('status', array_intersect($statuses, Reed::STATUSES));
@@ -53,7 +52,8 @@ class ReedController extends Controller
                 $q->whereRaw('LOWER(serial_no) LIKE ?', ["%{$search}%"])
                     ->orWhereRaw('LOWER(loom_number) LIKE ?', ["%{$search}%"])
                     ->orWhereRaw('LOWER(po_no) LIKE ?', ["%{$search}%"])
-                    ->orWhereRaw('LOWER(order_no) LIKE ?', ["%{$search}%"]);
+                    ->orWhereRaw('LOWER(order_no) LIKE ?', ["%{$search}%"])
+                    ->orWhereRaw('LOWER(fabric_style) LIKE ?', ["%{$search}%"]);
             });
         }
 
@@ -105,9 +105,9 @@ class ReedController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $reed = Reed::with(['spec', 'location:id,code,zone', 'fabricStyle:id,code,description'])->findOrFail($id);
+        $reed = Reed::with(['spec', 'location:id,code,zone'])->findOrFail($id);
         $movements = $reed->movements()
-            ->with(['user:id,name', 'fromLocation:id,code', 'toLocation:id,code', 'fabricStyle:id,code'])
+            ->with(['user:id,name', 'fromLocation:id,code', 'toLocation:id,code'])
             ->orderByDesc('occurred_at')->orderByDesc('id')->limit(300)->get();
         $photos = ReedPhotos::forMovements($movements);
         $movements->each(fn (ReedMovement $m) => $m->setAttribute('photos', $photos->get($m->id, [])));
@@ -133,26 +133,23 @@ class ReedController extends Controller
             : response()->json(['status' => 'error', 'message' => "No reed with serial {$code}."], 404);
     }
 
-    /** Reeds that can run a style: its spec, in stock, grade A or B; best grade then least worn first. */
+    /** Reeds of a spec ready to mount: in stock, grade A or B; best grade then least worn first. */
     public function match(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'fabric_style_id' => 'required|integer|exists:reed_fabric_styles,id',
+            'reed_spec_id' => 'required|integer|exists:reed_specs,id',
             'loom_number' => 'nullable|string|max:50',
         ]);
-        $style = ReedFabricStyle::with('reedSpec')->findOrFail($validated['fabric_style_id']);
-        if (! $style->reed_spec_id) {
-            return response()->json(['status' => 'error', 'message' => "Style {$style->code} has no reed spec yet. Set one in Reed Settings."], 422);
-        }
+        $spec = ReedSpec::findOrFail($validated['reed_spec_id']);
 
         $candidates = Reed::with(['location:id,code'])
-            ->where('reed_spec_id', $style->reed_spec_id)
+            ->where('reed_spec_id', $spec->id)
             ->where('status', Reed::IN_STOCK)
             ->whereIn('grade', ['A', 'B'])
             ->orderBy('grade')->orderBy('meters_woven')->orderBy('serial_no')
             ->limit(50)->get();
-        $reserved = Reed::where('reed_spec_id', $style->reed_spec_id)->where('status', Reed::RESERVED)
-            ->get(['id', 'serial_no', 'loom_number', 'reserved_at']);
+        $reserved = Reed::where('reed_spec_id', $spec->id)->where('status', Reed::RESERVED)
+            ->get(['id', 'serial_no', 'loom_number', 'fabric_style', 'reserved_at']);
         $mounted = ! empty($validated['loom_number'])
             ? Reed::where('status', Reed::ON_LOOM)->where('loom_number', $validated['loom_number'])->first(['id', 'serial_no'])
             : null;
@@ -160,8 +157,7 @@ class ReedController extends Controller
         return response()->json([
             'status' => 'success',
             'data' => [
-                'style' => $style,
-                'spec' => $style->reedSpec,
+                'spec' => $spec,
                 'candidates' => $candidates,
                 'reserved' => $reserved,
                 'mounted_on_loom' => $mounted,
@@ -238,14 +234,17 @@ class ReedController extends Controller
         ]);
     }
 
-    /** Options for the pickers: specs, active styles, locations. */
+    /** Options for the pickers: specs, locations, and the fabric styles typed lately (suggestions only). */
     public function pickerOptions(): JsonResponse
     {
         return response()->json([
             'status' => 'success',
             'data' => [
-                'specs' => ReedSpec::orderBy('code')->get(['id', 'code', 'dents_per_10cm', 'width_mm', 'reed_type']),
-                'styles' => ReedFabricStyle::where('is_active', true)->orderBy('code')->get(['id', 'code', 'description', 'reed_spec_id']),
+                'specs' => ReedSpec::orderBy('code')->get(['id', 'code', 'description', 'dents_per_10cm', 'width_mm', 'reed_type']),
+                'recent_styles' => ReedMovement::whereNotNull('fabric_style')
+                    ->selectRaw('fabric_style, MAX(occurred_at) as last_used')
+                    ->groupBy('fabric_style')->orderByDesc('last_used')->limit(100)
+                    ->pluck('fabric_style'),
                 'locations' => ReedLocation::orderBy('code')->get(['id', 'code', 'zone']),
                 'statuses' => Reed::STATUSES,
                 'grades' => Reed::GRADES,

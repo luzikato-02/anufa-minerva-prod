@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Reeds;
 
 use App\Http\Controllers\Controller;
 use App\Models\Reed;
-use App\Models\ReedFabricStyle;
 use App\Models\ReedLocation;
 use App\Models\ReedSpec;
 use App\Services\Reeds\ReedSpecSpreadsheet;
@@ -16,7 +15,7 @@ use Inertia\Response;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-/** Master data for the reed inventory: specs, fabric styles and storage locations. */
+/** Master data for the reed inventory: specs and storage locations. */
 class ReedSettingsController extends Controller
 {
     public function page(): Response
@@ -92,7 +91,7 @@ class ReedSettingsController extends Controller
     private function specFields(Request $request, ?int $ignore = null): array
     {
         // A number sent for a text field ("dents_per_10cm": 90) is taken as its text.
-        foreach (['dents_per_10cm', 'width_mm', 'total_hole', 'height_mm', 'reed_type', 'machine_type', 'wire_profile', 'wire_thickness_mm', 'wire_material', 'notes'] as $field) {
+        foreach (['description', 'dents_per_10cm', 'width_mm', 'total_hole', 'height_mm', 'reed_type', 'machine_type', 'wire_profile', 'wire_thickness_mm', 'wire_material', 'notes'] as $field) {
             $v = $request->input($field);
             if (is_int($v) || is_float($v)) {
                 $request->merge([$field => (string) $v]);
@@ -103,6 +102,7 @@ class ReedSettingsController extends Controller
 
         $fields = $request->validate([
             'code' => ['required', 'string', 'max:50', Rule::unique('reed_specs', 'code')->ignore($ignore)],
+            'description' => 'nullable|string|max:255',
             'dents_per_10cm' => 'nullable|string|max:255',
             'width_mm' => 'nullable|string|max:255',
             'total_hole' => 'nullable|string|max:255',
@@ -118,53 +118,6 @@ class ReedSettingsController extends Controller
         $fields['min_stock'] ??= 0;
 
         return $fields;
-    }
-
-    // ---- Fabric styles ----
-
-    public function styles(): JsonResponse
-    {
-        return response()->json([
-            'status' => 'success',
-            'data' => ReedFabricStyle::with('reedSpec:id,code')->orderBy('code')->get(),
-        ]);
-    }
-
-    public function storeStyle(Request $request): JsonResponse
-    {
-        $style = ReedFabricStyle::create($this->styleFields($request));
-
-        return response()->json(['status' => 'success', 'data' => $style->load('reedSpec:id,code')], 201);
-    }
-
-    public function updateStyle(Request $request, int $id): JsonResponse
-    {
-        $style = ReedFabricStyle::findOrFail($id);
-        $style->update($this->styleFields($request, $style->id));
-
-        return response()->json(['status' => 'success', 'data' => $style->fresh('reedSpec:id,code')]);
-    }
-
-    public function destroyStyle(int $id): JsonResponse
-    {
-        $style = ReedFabricStyle::findOrFail($id);
-        if (Reed::where('fabric_style_id', $style->id)->exists()) {
-            return $this->refuse("Cannot delete: a reed is reserved for or running style {$style->code}. Mark it inactive instead.");
-        }
-        $style->delete();
-
-        return response()->json(['status' => 'success']);
-    }
-
-    private function styleFields(Request $request, ?int $ignore = null): array
-    {
-        return $request->validate([
-            'code' => ['required', 'string', 'max:50', Rule::unique('reed_fabric_styles', 'code')->ignore($ignore)],
-            'description' => 'nullable|string|max:255',
-            'reed_spec_id' => 'nullable|integer|exists:reed_specs,id',
-            'ends_per_10cm' => 'nullable|numeric|gt:0|max:10000',
-            'is_active' => 'boolean',
-        ]);
     }
 
     // ---- Locations ----

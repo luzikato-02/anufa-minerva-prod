@@ -32,7 +32,10 @@ import {
 } from '@/lib/reeds';
 import { useState, type FormEvent } from 'react';
 
-/** "Which reed do I take for this style change?" — ranked reeds of the style's spec, with where they are. */
+/**
+ * "Which reed do I take for this style change?" — ranked ready reeds of a spec, with where they are. The style
+ * and loom are optional and only recorded on the reservation.
+ */
 export function ReedMatchDialog({
     options,
     onClose,
@@ -45,7 +48,8 @@ export function ReedMatchDialog({
     onReserved: () => void;
 }) {
     const { can } = usePermissions();
-    const [styleId, setStyleId] = useState('');
+    const [specId, setSpecId] = useState('');
+    const [style, setStyle] = useState('');
     const [loom, setLoom] = useState('');
     const [result, setResult] = useState<MatchResult | null>(null);
     const [busy, setBusy] = useState(false);
@@ -54,12 +58,12 @@ export function ReedMatchDialog({
 
     const find = async (e?: FormEvent) => {
         e?.preventDefault();
-        if (!styleId) return setError('Pick the fabric style.');
+        if (!specId) return setError('Pick the reed spec.');
         setBusy(true);
         setError(null);
         try {
             setResult(
-                await reedApi.match(Number(styleId), loom.trim() || undefined),
+                await reedApi.match(Number(specId), loom.trim() || undefined),
             );
         } catch (err) {
             setResult(null);
@@ -73,7 +77,7 @@ export function ReedMatchDialog({
         setError(null);
         try {
             await reedApi.act(id, 'reserve', {
-                fabric_style_id: Number(styleId),
+                fabric_style: style.trim() || null,
                 loom_number: loom.trim() || null,
             });
             setNotice(
@@ -90,30 +94,46 @@ export function ReedMatchDialog({
         <Dialog open onOpenChange={(o) => !o && onClose()}>
             <DialogContent className="sm:max-w-2xl">
                 <DialogHeader>
-                    <DialogTitle>Find a reed for a style</DialogTitle>
+                    <DialogTitle>Find a reed for a spec</DialogTitle>
                     <DialogDescription>
-                        In-stock reeds of the right spec, grade A first, then
-                        the least worn.
+                        In-stock reeds of the spec, grade A first, then the
+                        least worn. Style and loom are saved with a reservation.
                     </DialogDescription>
                 </DialogHeader>
                 <form
                     onSubmit={find}
-                    className="grid grid-cols-[1fr_8rem_auto] items-end gap-2"
+                    className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_9rem_7rem_auto]"
                 >
-                    <Field label="Fabric style" htmlFor="rm-style">
+                    <Field label="Reed spec" htmlFor="rm-spec">
                         <NativeSelect
-                            id="rm-style"
-                            value={styleId}
-                            onChange={setStyleId}
+                            id="rm-spec"
+                            value={specId}
+                            onChange={setSpecId}
                         >
-                            <option value="">Pick a style</option>
-                            {(options?.styles ?? []).map((s) => (
+                            <option value="">Pick a spec</option>
+                            {(options?.specs ?? []).map((s) => (
                                 <option key={s.id} value={s.id}>
-                                    {s.code}
+                                    {specLabel(s)}
                                     {s.description ? ` · ${s.description}` : ''}
                                 </option>
                             ))}
                         </NativeSelect>
+                    </Field>
+                    <Field label="Fabric style" htmlFor="rm-style">
+                        <Input
+                            id="rm-style"
+                            value={style}
+                            maxLength={100}
+                            list="rm-style-options"
+                            autoComplete="off"
+                            placeholder="optional"
+                            onChange={(e) => setStyle(e.target.value)}
+                        />
+                        <datalist id="rm-style-options">
+                            {(options?.recent_styles ?? []).map((s) => (
+                                <option key={s} value={s} />
+                            ))}
+                        </datalist>
                     </Field>
                     <Field label="Loom" htmlFor="rm-loom">
                         <Input
@@ -145,10 +165,12 @@ export function ReedMatchDialog({
                 {result && (
                     <div className="space-y-2">
                         <p className="text-xs text-muted-foreground">
-                            Style {result.style.code} needs{' '}
                             <b className="text-foreground">
                                 {specLabel(result.spec)}
                             </b>
+                            {result.spec.description
+                                ? ` · ${result.spec.description}`
+                                : ''}
                             .{' '}
                             {result.mounted_on_loom && (
                                 <>
@@ -163,7 +185,7 @@ export function ReedMatchDialog({
                                     {result.reserved
                                         .map(
                                             (r) =>
-                                                `${r.serial_no}${r.loom_number ? ` (${r.loom_number})` : ''}`,
+                                                `${r.serial_no}${r.loom_number || r.fabric_style ? ` (${[r.loom_number, r.fabric_style].filter(Boolean).join(', ')})` : ''}`,
                                         )
                                         .join(', ')}
                                     .

@@ -1,5 +1,5 @@
 import { PageHeader } from '@/components/page-header';
-import { Field, NativeSelect } from '@/components/reeds/reed-status';
+import { Field } from '@/components/reeds/reed-status';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
     AlertDialog,
@@ -12,7 +12,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
     DialogContent,
@@ -38,8 +37,6 @@ import {
     reedApi,
     SPEC_TEMPLATE_URL,
     SpecImportError,
-    specLabel,
-    type FabricStyle,
     type ReedLocation,
     type ReedSpec,
     type SpecImportResult,
@@ -66,22 +63,20 @@ const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Settings', href: '/reed-settings' },
 ];
 
-type Kind = 'specs' | 'styles' | 'locations';
-type Row = ReedSpec | FabricStyle | ReedLocation;
+type Kind = 'specs' | 'locations';
+type Row = ReedSpec | ReedLocation;
 
 const NOUN: Record<Kind, string> = {
     specs: 'reed spec',
-    styles: 'fabric style',
     locations: 'location',
 };
 
-/** Master data for reeds: the spec catalogue, which spec each fabric style runs with, and rack locations. */
+/** Master data for reeds: the spec catalogue and rack locations. */
 export default function ReedSettings() {
     const { can } = usePermissions();
     const canManage = can('reeds.manage');
     const [tab, setTab] = useState<Kind>('specs');
     const [specs, setSpecs] = useState<ReedSpec[]>([]);
-    const [styles, setStyles] = useState<FabricStyle[]>([]);
     const [locations, setLocations] = useState<ReedLocation[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -97,10 +92,9 @@ export default function ReedSettings() {
 
     const reload = useCallback(() => {
         setLoading(true);
-        Promise.all([reedApi.specs(), reedApi.styles(), reedApi.locations()])
-            .then(([sp, st, lo]) => {
+        Promise.all([reedApi.specs(), reedApi.locations()])
+            .then(([sp, lo]) => {
                 setSpecs(sp);
-                setStyles(st);
                 setLocations(lo);
             })
             .catch((e) => setError((e as Error).message))
@@ -170,14 +164,11 @@ export default function ReedSettings() {
                 >
                     <PageHeader
                         title="Reed Settings"
-                        meta="Specs, fabric styles and storage locations"
+                        meta="Specs and storage locations"
                         tabs={
                             <TabsList>
                                 <TabsTrigger value="specs">
                                     Specs ({specs.length})
-                                </TabsTrigger>
-                                <TabsTrigger value="styles">
-                                    Fabric styles ({styles.length})
                                 </TabsTrigger>
                                 <TabsTrigger value="locations">
                                     Locations ({locations.length})
@@ -230,6 +221,7 @@ export default function ReedSettings() {
                             <TableHeader>
                                 <TableRow className="hover:bg-transparent">
                                     <TableHead>Code</TableHead>
+                                    <TableHead>Description</TableHead>
                                     <TableHead>Dents / 10 cm</TableHead>
                                     <TableHead>Width</TableHead>
                                     <TableHead>Total hole</TableHead>
@@ -249,13 +241,21 @@ export default function ReedSettings() {
                             <TableBody>
                                 {specs.length === 0
                                     ? empty(
-                                          10,
+                                          11,
                                           'No reed specs yet. Add one for each dent density and width you stock, or import them from the template.',
                                       )
                                     : specs.map((s) => (
                                           <TableRow key={s.id}>
                                               <TableCell className="font-medium">
                                                   {s.code}
+                                              </TableCell>
+                                              <TableCell
+                                                  className="max-w-64 truncate text-muted-foreground"
+                                                  title={
+                                                      s.description ?? undefined
+                                                  }
+                                              >
+                                                  {s.description ?? '—'}
                                               </TableCell>
                                               <TableCell>
                                                   {s.dents_per_10cm ?? '—'}
@@ -291,57 +291,6 @@ export default function ReedSettings() {
                                                   {fmt(s.active_reeds_count)}
                                               </TableCell>
                                               {rowActions('specs', s)}
-                                          </TableRow>
-                                      ))}
-                            </TableBody>
-                        </Table>
-                    </TabsContent>
-
-                    <TabsContent
-                        value="styles"
-                        className="overflow-x-auto rounded-lg border"
-                    >
-                        <Table size="dense" aria-label="Fabric styles">
-                            <TableHeader>
-                                <TableRow className="hover:bg-transparent">
-                                    <TableHead>Code</TableHead>
-                                    <TableHead>Description</TableHead>
-                                    <TableHead>Reed spec</TableHead>
-                                    <TableHead className="text-right">
-                                        Ends / 10 cm
-                                    </TableHead>
-                                    <TableHead>Active</TableHead>
-                                    {actionHead}
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {styles.length === 0
-                                    ? empty(
-                                          5,
-                                          'No fabric styles yet. Add the styles you weave and the reed spec each one needs.',
-                                      )
-                                    : styles.map((s) => (
-                                          <TableRow key={s.id}>
-                                              <TableCell className="font-medium">
-                                                  {s.code}
-                                              </TableCell>
-                                              <TableCell>
-                                                  {s.description ?? '—'}
-                                              </TableCell>
-                                              <TableCell>
-                                                  {s.reed_spec?.code ?? (
-                                                      <span className="text-orange-700 dark:text-orange-400">
-                                                          Not set
-                                                      </span>
-                                                  )}
-                                              </TableCell>
-                                              <TableCell className="text-right tabular-nums">
-                                                  {fmt(s.ends_per_10cm, 2)}
-                                              </TableCell>
-                                              <TableCell>
-                                                  {s.is_active ? 'Yes' : 'No'}
-                                              </TableCell>
-                                              {rowActions('styles', s)}
                                           </TableRow>
                                       ))}
                             </TableBody>
@@ -411,7 +360,6 @@ export default function ReedSettings() {
                 <EditDialog
                     kind={editing.kind}
                     row={editing.row}
-                    specs={specs}
                     onClose={() => setEditing(null)}
                     onSaved={() => {
                         setEditing(null);
@@ -455,6 +403,7 @@ function initialValues(kind: Kind, row: Row | null): Values {
     if (kind === 'specs')
         return {
             code: str(r.code),
+            description: str(r.description),
             dents_per_10cm: str(r.dents_per_10cm),
             width_mm: str(r.width_mm),
             total_hole: str(r.total_hole),
@@ -467,30 +416,20 @@ function initialValues(kind: Kind, row: Row | null): Values {
             min_stock: str(r.min_stock ?? 0),
             notes: str(r.notes),
         };
-    if (kind === 'styles')
-        return {
-            code: str(r.code),
-            description: str(r.description),
-            reed_spec_id: str(r.reed_spec_id),
-            ends_per_10cm: str(r.ends_per_10cm),
-            is_active: row ? Boolean(r.is_active) : true,
-        };
     return { code: str(r.code), zone: str(r.zone), notes: str(r.notes) };
 }
 
 // Spec attributes are free text; only these go to the server as numbers.
-const NUMERIC = ['min_stock', 'reed_spec_id', 'ends_per_10cm'];
+const NUMERIC = ['min_stock'];
 
 function EditDialog({
     kind,
     row,
-    specs,
     onClose,
     onSaved,
 }: {
     kind: Kind;
     row: Row | null;
-    specs: ReedSpec[];
     onClose: () => void;
     onSaved: () => void;
 }) {
@@ -564,6 +503,12 @@ function EditDialog({
                             {input('code', 'Code', {
                                 placeholder: 'e.g. RD-90-1600',
                             })}
+                            <div className="col-span-2">
+                                {input('description', 'Description', {
+                                    placeholder:
+                                        'e.g. Air-jet reed for 90-dent cotton',
+                                })}
+                            </div>
                             {input('dents_per_10cm', 'Dents per 10 cm', {
                                 placeholder: 'e.g. 90',
                             })}
@@ -598,47 +543,6 @@ function EditDialog({
                             <div className="col-span-2">
                                 {input('notes', 'Notes')}
                             </div>
-                        </div>
-                    )}
-
-                    {kind === 'styles' && (
-                        <div className="grid grid-cols-2 gap-3">
-                            {input('code', 'Style code')}
-                            {input('ends_per_10cm', 'Ends per 10 cm', {
-                                numeric: true,
-                            })}
-                            <div className="col-span-2">
-                                {input('description', 'Description', {
-                                    placeholder: 'e.g. Nylon 1400 dtex/2',
-                                })}
-                            </div>
-                            <Field
-                                label="Reed spec"
-                                htmlFor="rs-spec"
-                                className="col-span-2"
-                            >
-                                <NativeSelect
-                                    id="rs-spec"
-                                    value={String(values.reed_spec_id)}
-                                    onChange={set('reed_spec_id')}
-                                >
-                                    <option value="">— not set —</option>
-                                    {specs.map((s) => (
-                                        <option key={s.id} value={s.id}>
-                                            {specLabel(s)}
-                                        </option>
-                                    ))}
-                                </NativeSelect>
-                            </Field>
-                            <label className="col-span-2 flex items-center gap-2 text-sm">
-                                <Checkbox
-                                    checked={Boolean(values.is_active)}
-                                    onCheckedChange={(v) =>
-                                        set('is_active')(v === true)
-                                    }
-                                />
-                                Active (shown in pickers)
-                            </label>
                         </div>
                     )}
 
