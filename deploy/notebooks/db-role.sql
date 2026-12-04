@@ -1,5 +1,5 @@
 -- Read-only Postgres role for notebooks of one environment. Run by install.sh as the postgres superuser:
---   psql -d <database> -v db=<database> -v role=minerva_nb_prod -v password=... -f db-role.sql
+--   psql -d <database> -v db=<database> -v role=minerva_nb_prod -v password=... < db-role.sql
 -- Idempotent. Grants SELECT on an allow-list of business tables only: no users, sessions, tokens, AI chats,
 -- activity log, jobs or cache. Plain table grants (not views) so Laravel migrations can still alter the tables.
 \set ON_ERROR_STOP on

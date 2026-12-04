@@ -1,6 +1,7 @@
 # marimo editor for Minerva notebooks; %i = prod | dev. Installed by deploy/notebooks/install.sh.
 # Runs admins' Python, so it is boxed in: own user, read-only system, no /home, loopback-only network,
 # memory/CPU caps. Reached only through Caddy (/marimo/edit) after Minerva's authz check.
+# -q: marimo would otherwise print its URL, token included, to the journal.
 [Unit]
 Description=Minerva notebooks: marimo editor (%i)
 After=network.target postgresql.service
@@ -13,7 +14,7 @@ EnvironmentFile=/etc/minerva-nb/%i.env
 Environment=HOME=/var/lib/minerva-nb/%i XDG_CACHE_HOME=/var/lib/minerva-nb/%i/cache MPLCONFIGDIR=/var/lib/minerva-nb/%i/mpl PYTHONDONTWRITEBYTECODE=1
 LoadCredential=token:/etc/minerva-nb/%i.token
 # The token comes from LoadCredential (readable only by this service); the shell reads it at start ($$ keeps systemd from expanding the variables first).
-ExecStart=/bin/sh -c 'exec /opt/minerva-nb/%i/venv/bin/marimo edit /srv/minerva-notebooks/%i/workspace \
+ExecStart=/bin/sh -c 'exec /opt/minerva-nb/%i/venv/bin/marimo -q edit /srv/minerva-notebooks/%i/workspace \
     --host 127.0.0.1 --port "$$MINERVA_NB_EDIT_PORT" --base-url /marimo/edit \
     --headless --skip-update-check --token-password-file "$$CREDENTIALS_DIRECTORY/token" --session-ttl 900'
 WorkingDirectory=/srv/minerva-notebooks/%i/workspace
