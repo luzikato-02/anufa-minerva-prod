@@ -49,7 +49,7 @@ echo "==> Reloading php-fpm"
 sudo systemctl reload php8.3-fpm
 
 # Notebook services (marimo), only where deploy/notebooks/install.sh has set them up and only when they changed.
-if [ -f "/etc/minerva-nb/$ENV.env" ] && ! git diff --quiet "$PREVIOUS" HEAD -- deploy/notebooks deploy/caddy/minerva-notebooks.caddy; then
+if systemctl cat "minerva-nb-edit@$ENV" >/dev/null 2>&1 && ! git diff --quiet "$PREVIOUS" HEAD -- deploy/notebooks deploy/caddy/minerva-notebooks.caddy; then
     echo "==> Updating notebook services"
     sudo "$DIR/deploy/notebooks/install.sh" "$ENV" --update
 fi
