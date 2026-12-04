@@ -8,11 +8,17 @@ import {
 import { type NavItem } from '@/types';
 import { Link, usePage } from '@inertiajs/react';
 
-export function AdminNav({ items = [] }: { items: NavItem[] }) {
+export function AdminNav({
+    items = [],
+    label = 'Administration',
+}: {
+    items: NavItem[];
+    label?: string;
+}) {
     const page = usePage();
     return (
         <SidebarGroup className="px-2 py-0">
-            <SidebarGroupLabel>Administration</SidebarGroupLabel>
+            <SidebarGroupLabel>{label}</SidebarGroupLabel>
             <SidebarMenu>
                 {items.map((item) => (
                     <SidebarMenuItem key={item.title}>

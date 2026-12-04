@@ -129,13 +129,6 @@ const inventoryNavItems: NavItem[] = [
     },
 
     {
-        title: 'Notebooks',
-        href: '/notebooks',
-        icon: NotebookPen,
-        permission: 'notebooks.view',
-    },
-
-    {
         title: 'Reed Inventory',
         href: '/reeds',
         icon: Columns4,
@@ -183,6 +176,15 @@ const loomNavItems: NavItem[] = [
     },
 ];
 
+const analysisNavItems: NavItem[] = [
+    {
+        title: 'Notebooks',
+        href: '/notebooks',
+        icon: NotebookPen,
+        permission: 'notebooks.view',
+    },
+];
+
 const administrationNavItems: NavItem[] = [
     {
         title: 'User & Role Management',
@@ -209,6 +211,7 @@ export function AppSidebar() {
         items.filter((item) => !item.permission || can(item.permission));
 
     const visibleAdminItems = filterByPermission(administrationNavItems);
+    const visibleAnalysisItems = filterByPermission(analysisNavItems);
 
     return (
         <>
@@ -246,6 +249,7 @@ export function AppSidebar() {
                     <ProcessParams items={filterByPermission(processParamsNavItems)} />
                     <InventoryNav items={filterByPermission(inventoryNavItems)} />
                     <LoomNav items={filterByPermission(loomNavItems)} />
+                    {visibleAnalysisItems.length > 0 && <AdminNav label="Analysis" items={visibleAnalysisItems} />}
                     {visibleAdminItems.length > 0 && <AdminNav items={visibleAdminItems} />}
                 </SidebarContent>
 
