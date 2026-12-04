@@ -82,6 +82,10 @@ install_units() {
                 > "/etc/systemd/system/minerva-nb-$unit@dev.service.d/limits.conf"
         done
     fi
+    # The browser's origin, which marimo checks on the kernel websocket.
+    mkdir -p "/etc/systemd/system/minerva-nb-edit@$ENV.service.d"
+    printf '[Service]\nEnvironment=MINERVA_NB_ORIGIN=https://%s\n' "$SITE" \
+        > "/etc/systemd/system/minerva-nb-edit@$ENV.service.d/origin.conf"
     systemctl daemon-reload
 }
 

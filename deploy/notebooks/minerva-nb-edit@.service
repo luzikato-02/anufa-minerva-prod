@@ -15,7 +15,7 @@ Environment=HOME=/var/lib/minerva-nb/%i XDG_CACHE_HOME=/var/lib/minerva-nb/%i/ca
 LoadCredential=token:/etc/minerva-nb/%i.token
 # The token comes from LoadCredential (readable only by this service); the shell reads it at start ($$ keeps systemd from expanding the variables first).
 ExecStart=/bin/sh -c 'exec /opt/minerva-nb/%i/venv/bin/marimo -q edit /srv/minerva-notebooks/%i/workspace \
-    --host 127.0.0.1 --port "$$MINERVA_NB_EDIT_PORT" --base-url /marimo/edit \
+    --host 127.0.0.1 --port "$$MINERVA_NB_EDIT_PORT" --base-url /marimo/edit --allow-origins "$$MINERVA_NB_ORIGIN" \
     --headless --skip-update-check --token-password-file "$$CREDENTIALS_DIRECTORY/token" --session-ttl 900'
 WorkingDirectory=/srv/minerva-notebooks/%i/workspace
 StateDirectory=minerva-nb/%i
