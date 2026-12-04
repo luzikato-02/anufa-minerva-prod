@@ -1,0 +1,16 @@
+# What notebooks can import. Kernels have no internet, so anything else must be added here and deployed
+# (deploy/notebooks/install.sh <env> re-syncs the venv). Pinned; bump deliberately and test on dev.
+marimo==0.26.1
+uvicorn==0.55.0
+starlette==1.10.0
+pandas==3.1.2
+polars==2.2.0
+pyarrow==26.0.1
+numpy==2.5.5
+duckdb==2.0.1
+sqlglot==30.37.0
+sqlalchemy==2.1.9
+psycopg[binary]==3.3.9
+plotly==7.2.0
+altair==6.3.0
+matplotlib==3.11.2

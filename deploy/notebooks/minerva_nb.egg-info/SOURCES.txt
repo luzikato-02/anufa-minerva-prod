@@ -1,0 +1,7 @@
+pyproject.toml
+minerva_nb/__init__.py
+minerva_nb.egg-info/PKG-INFO
+minerva_nb.egg-info/SOURCES.txt
+minerva_nb.egg-info/dependency_links.txt
+minerva_nb.egg-info/requires.txt
+minerva_nb.egg-info/top_level.txt

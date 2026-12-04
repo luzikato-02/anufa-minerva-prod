@@ -49,6 +49,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'reeds.view',
             'reeds.operate',
             'reeds.manage',
+            'notebooks.view',
+            'notebooks.edit',
         ];
 
         foreach ($permissions as $permission) {
@@ -87,6 +89,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'reeds.view',
                 'reeds.operate',
                 'reeds.manage',
+                'notebooks.view',
             ],
             'analyst' => [
                 'tension-records.view',
@@ -99,6 +102,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'activity-log.view',
                 'ai-chat.use',
                 'reeds.view',
+                'notebooks.view',
             ],
             'operator' => [
                 'tension-records.view',
@@ -119,6 +123,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'creel-types.view',
                 'reeds.view',
                 'reeds.operate',
+                'notebooks.view',
             ],
         ];
 

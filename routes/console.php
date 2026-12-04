@@ -21,3 +21,10 @@ Schedule::command('backup:database')
     ->dailyAt('02:00')
     ->withoutOverlapping()
     ->environments(['production']);
+
+// Nightly tarball of the marimo notebook files (NOTEBOOKS_ROOT) to object storage.
+Schedule::command('notebooks:backup')
+    ->timezone('Asia/Jakarta')
+    ->dailyAt('02:15')
+    ->withoutOverlapping()
+    ->environments(['production']);

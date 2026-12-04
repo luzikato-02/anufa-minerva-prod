@@ -18,6 +18,8 @@ use App\Http\Controllers\Api\TorqueCheckController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Notebooks\NotebookAuthzController;
+use App\Http\Controllers\Notebooks\NotebookController;
 use App\Http\Controllers\Reeds\ReedActionController;
 use App\Http\Controllers\Reeds\ReedController;
 use App\Http\Controllers\Reeds\ReedSettingsController;
@@ -27,6 +29,10 @@ use Inertia\Inertia;
 Route::get('/csrf-token', function () {
     return response()->json(['csrfToken' => csrf_token()]);
 });
+
+// Caddy forward_auth for the marimo servers. Outside the auth group on purpose: it answers 401/403, never a
+// redirect to the login page (see NotebookAuthzController).
+Route::get('/internal/notebooks/authz', NotebookAuthzController::class);
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/', function () {
@@ -276,6 +282,24 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('locations', [ReedSettingsController::class, 'storeLocation']);
         Route::patch('locations/{id}', [ReedSettingsController::class, 'updateLocation'])->whereNumber('id');
         Route::delete('locations/{id}', [ReedSettingsController::class, 'destroyLocation'])->whereNumber('id');
+    });
+
+    // ---- NOTEBOOKS (marimo) ----
+    // Pages: /notebooks (list), /notebooks/{slug} (published app), /notebooks/{slug}/edit (editor). JSON lives under
+    // /notebook-registry. The code itself is edited inside marimo, behind /marimo/* (Caddy + NotebookAuthzController).
+    Route::middleware('permission:notebooks.view')->group(function () {
+        Route::get('notebooks', [NotebookController::class, 'page'])->name('notebooks');
+        Route::get('notebooks/{slug}', [NotebookController::class, 'app'])->where('slug', '[a-z0-9-]+')->name('notebooks.app');
+        Route::get('notebook-registry', [NotebookController::class, 'index']);
+    });
+
+    Route::middleware('permission:notebooks.edit')->group(function () {
+        Route::get('notebooks/{slug}/edit', [NotebookController::class, 'editor'])->where('slug', '[a-z0-9-]+')->name('notebooks.edit');
+        Route::post('notebook-registry', [NotebookController::class, 'store']);
+        Route::patch('notebook-registry/{id}', [NotebookController::class, 'update'])->whereNumber('id');
+        Route::post('notebook-registry/{id}/publish', [NotebookController::class, 'publish'])->whereNumber('id');
+        Route::post('notebook-registry/{id}/unpublish', [NotebookController::class, 'unpublish'])->whereNumber('id');
+        Route::delete('notebook-registry/{id}', [NotebookController::class, 'destroy'])->whereNumber('id');
     });
 
     // ---- USER & ROLE MANAGEMENT ----

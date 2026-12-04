@@ -1,0 +1,13 @@
+[project]
+name = "minerva-nb"
+version = "1.0.0"
+description = "Minerva data helpers for marimo notebooks"
+requires-python = ">=3.12"
+dependencies = ["pandas", "sqlalchemy"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["minerva_nb"]

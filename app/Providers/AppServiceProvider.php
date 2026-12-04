@@ -1,6 +1,8 @@
 <?php
 
 namespace App\Providers;
+
+use App\Services\Notebooks\NotebookWorkspace;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
@@ -14,7 +16,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(NotebookWorkspace::class, fn () => NotebookWorkspace::fromConfig());
     }
 
     /**

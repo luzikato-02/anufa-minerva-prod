@@ -1,0 +1,75 @@
+# Minerva notebooks (marimo) for Caddy. Installed at /etc/caddy/sites/minerva-notebooks.caddy by
+# deploy/notebooks/install.sh, and imported at the top of /etc/caddy/Caddyfile:
+#
+#     import /etc/caddy/sites/minerva-notebooks.caddy
+#
+# then each Minerva site imports its snippet, before php_fastcgi:
+#
+#     minerva.anufa.my.id {
+#         import minerva-headers
+#         import minerva-notebooks-prod
+#         root * ...
+#
+# Secrets ({$...}) come from /etc/minerva-nb/caddy.env through a caddy.service drop-in (install.sh), so they are
+# read when Caddy starts: after changing them, restart Caddy (a reload does not re-read the environment).
+#
+# Flow: every /marimo/* request (HTTP and websocket) first goes to Laravel's /internal/notebooks/authz with the
+# browser's cookies; only a 2xx lets it through to marimo. The browser never sees marimo's token or the proxy secret.
+
+# Loopback-only doorways to Laravel for forward_auth: they answer the authz route and nothing else.
+http://:8790 {
+	bind 127.0.0.1
+	handle /internal/notebooks/authz {
+		root * /home/anufaroot/deploy/minerva-prod/public
+		php_fastcgi unix//run/php/minerva-prod.sock
+	}
+	respond 404
+}
+
+http://:8791 {
+	bind 127.0.0.1
+	handle /internal/notebooks/authz {
+		root * /home/anufaroot/deploy/minerva-dev/public
+		php_fastcgi unix//run/php/minerva-dev.sock
+	}
+	respond 404
+}
+
+(minerva-notebooks-route) {
+	# args: authz port, editor port, apps port, editor token, proxy secret
+	handle /marimo/* {
+		forward_auth 127.0.0.1:{args[0]} {
+			uri /internal/notebooks/authz
+			copy_headers X-Minerva-User
+		}
+
+		# Minerva's pages frame these; nothing else may (the site default is DENY).
+		header X-Frame-Options SAMEORIGIN
+		header Content-Security-Policy "frame-ancestors 'self'"
+
+		handle /marimo/edit* {
+			reverse_proxy 127.0.0.1:{args[1]} {
+				header_up Authorization "Bearer {args[3]}"
+				header_up X-Minerva-Proxy "{args[4]}"
+				# Notebook code can read request headers; Minerva's session cookie stays out of reach.
+				header_up -Cookie
+			}
+		}
+		handle /marimo/apps/* {
+			reverse_proxy 127.0.0.1:{args[2]} {
+				header_up X-Minerva-Proxy "{args[4]}"
+				header_up -Authorization
+				header_up -Cookie
+			}
+		}
+		respond 404
+	}
+}
+
+(minerva-notebooks-prod) {
+	import minerva-notebooks-route 8790 2718 2719 {$MINERVA_NB_PROD_EDIT_TOKEN} {$MINERVA_NB_PROD_PROXY_SECRET}
+}
+
+(minerva-notebooks-dev) {
+	import minerva-notebooks-route 8791 2728 2729 {$MINERVA_NB_DEV_EDIT_TOKEN} {$MINERVA_NB_DEV_PROXY_SECRET}
+}

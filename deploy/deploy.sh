@@ -25,6 +25,7 @@ cd "$DIR"
 echo "==> Deploying minerva-$ENV ($BRANCH)"
 
 git fetch origin "$BRANCH"
+PREVIOUS="$(git rev-parse HEAD)"
 git reset --hard "origin/$BRANCH"
 
 echo "==> composer install"
@@ -46,5 +47,11 @@ php artisan optimize
 
 echo "==> Reloading php-fpm"
 sudo systemctl reload php8.3-fpm
+
+# Notebook services (marimo), only where deploy/notebooks/install.sh has set them up and only when they changed.
+if [ -f "/etc/minerva-nb/$ENV.env" ] && ! git diff --quiet "$PREVIOUS" HEAD -- deploy/notebooks deploy/caddy/minerva-notebooks.caddy; then
+    echo "==> Updating notebook services"
+    sudo "$DIR/deploy/notebooks/install.sh" "$ENV" --update
+fi
 
 echo "==> Deployed minerva-$ENV at $(git rev-parse --short HEAD)"
