@@ -175,7 +175,8 @@ chmod 0600 "$ETC/nftables.nft"
 nft -f "$ETC/nftables.nft"
 
 step "Postgres role $DB_ROLE on $DB_NAME"
-sudo -u postgres psql -q -d "$DB_NAME" -v db="$DB_NAME" -v role="$DB_ROLE" -v password="$DB_PASSWORD" -f "$SRC/db-role.sql"
+# Piped in: the postgres user cannot read files under /home.
+(cd / && sudo -u postgres psql -q -d "$DB_NAME" -v db="$DB_NAME" -v role="$DB_ROLE" -v password="$DB_PASSWORD") < "$SRC/db-role.sql"
 
 install_units
 
