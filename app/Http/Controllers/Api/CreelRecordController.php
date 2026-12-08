@@ -169,7 +169,7 @@ class CreelRecordController extends Controller
     }
 
     /**
-     * Save weaving specification fields (DF width, GF width, standard total ends)
+     * Save weaving specification fields (DF width, GF width, standard total ends, creel type)
      * into the record's metadata JSON without touching batch assignments.
      */
     public function specs(Request $request, string $id)
@@ -180,10 +180,11 @@ class CreelRecordController extends Controller
             'df_width'            => 'nullable|numeric|min:0',
             'gf_width'            => 'nullable|numeric|min:0',
             'standard_total_ends' => 'nullable|integer|min:0',
+            'creel_type'          => 'nullable|integer|in:1800,1980,2100',
         ]);
 
         $meta = $record->metadata ?? [];
-        foreach (['df_width', 'gf_width', 'standard_total_ends'] as $key) {
+        foreach (['df_width', 'gf_width', 'standard_total_ends', 'creel_type'] as $key) {
             if ($request->has($key)) {
                 $meta[$key] = $request->input($key);
             }

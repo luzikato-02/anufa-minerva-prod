@@ -1,4 +1,4 @@
-import { type BatchPosition, type RowName, type SideName, COLS, Creel3DViewer, PALETTE_HEX, TOTAL_POSITIONS } from '@/components/creel-3d-viewer';
+import { type BatchPosition, type RowName, type SideName, COLS, Creel3DViewer, PALETTE_HEX } from '@/components/creel-3d-viewer';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -21,11 +21,14 @@ import { Head } from '@inertiajs/react';
 import axios from 'axios';
 import {
     Activity, AlertCircle, ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight, CircleOff, FileSpreadsheet, Flag, Hash,
-    Loader2, MousePointerClick, MoveHorizontal, Plus, Rotate3d, Save, Search, SlidersHorizontal, SquareDashedMousePointer, Table2, X,
+    Loader2, MousePointerClick, MoveHorizontal, Plus, Rotate3d, Ruler, Save, Search, SlidersHorizontal, SquareDashedMousePointer, Table2, TriangleAlert, X,
 } from 'lucide-react';
+import { Field, Segmented } from '@/components/creel-controls';
+import { CordProjectionPanel } from '@/components/cord-projection-panel';
+import { CREEL_TYPES, type Layout, cordsOf, creelTypeFor, fabricWidthCm } from '@/lib/cord-projection';
 import { applyFieldSheet, type BatchGroup, BLANK_GROUP, countBobbins, groupBatches } from '@/lib/creel-batch-fields';
 import { loadFromLocalStorage, saveToLocalStorage } from '@/lib/localStorage';
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 // ── types ─────────────────────────────────────────────────────────────────────
 
@@ -81,6 +84,7 @@ interface Props {
             df_width?: number | null;
             gf_width?: number | null;
             standard_total_ends?: number | null;
+            creel_type?: number | null;
         } | null;
         raw_batches: RawBatch[] | null;
         batches: Array<AssignedBatch & Record<string, unknown>>;
@@ -334,11 +338,14 @@ function posKey(p: BatchPosition) {
     return `${p.side}:${p.column}:${p.row}`;
 }
 
-function parsePos(s: string): { col: number; row: RowName } | null {
+// Columns on the record's creel type, for the selection forms.
+const ColsContext = createContext(COLS);
+
+function parsePos(s: string, cols: number): { col: number; row: RowName } | null {
     const m = s.trim().toUpperCase().match(/^(\d+)([A-E])$/);
     if (!m) return null;
     const col = parseInt(m[1]);
-    if (col < 1 || col > COLS) return null;
+    if (col < 1 || col > cols) return null;
     return { col, row: m[2] as RowName };
 }
 
@@ -391,11 +398,12 @@ function buildFromCount(
     sides: SideName[],
     start: { col: number; row: RowName },
     countPerSide: number,
+    cols: number,
 ): BatchPosition[] {
     const positions: BatchPosition[] = [];
     let col    = start.col;
     let rowIdx = ROWS_ORDER.indexOf(start.row);
-    for (let n = 0; n < countPerSide && col <= COLS; n++) {
+    for (let n = 0; n < countPerSide && col <= cols; n++) {
         for (const side of sides) {
             positions.push({ side, column: col, row: ROWS_ORDER[rowIdx] });
         }
@@ -408,43 +416,16 @@ function buildFromCount(
 function computeEndPos(
     start: { col: number; row: RowName },
     countPerSide: number,
+    cols: number,
 ): { col: number; row: RowName } | null {
     if (countPerSide <= 0) return null;
     const linearEnd = (start.col - 1) * 5 + ROWS_ORDER.indexOf(start.row) + countPerSide - 1;
     const endCol = Math.floor(linearEnd / 5) + 1;
-    if (endCol > COLS) return null;
+    if (endCol > cols) return null;
     return { col: endCol, row: ROWS_ORDER[linearEnd % 5] };
 }
 
 // ── Small shared controls ─────────────────────────────────────────────────────
-
-/** Segmented control; `active` decides which items look pressed. */
-function Segmented<T extends string>({ items, active, onPick, label, size = 'sm' }: {
-    items: { value: T; label: ReactNode; title?: string }[];
-    active: (v: T) => boolean;
-    onPick: (v: T) => void;
-    label: string;
-    size?: 'sm' | 'md';
-}) {
-    return (
-        <div className="flex gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label={label}>
-            {items.map((it) => (
-                <button
-                    key={it.value}
-                    type="button"
-                    title={it.title}
-                    aria-pressed={active(it.value)}
-                    onClick={() => onPick(it.value)}
-                    className={`flex items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors ${size === 'md' ? 'h-7' : 'h-6'} ${
-                        active(it.value) ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                >
-                    {it.label}
-                </button>
-            ))}
-        </div>
-    );
-}
 
 function SideChips({ sides, onChange }: { sides: SideName[]; onChange: (s: SideName[]) => void }) {
     const toggle = (s: SideName) =>
@@ -471,10 +452,6 @@ function SideChips({ sides, onChange }: { sides: SideName[]; onChange: (s: SideN
 
 const posInputClass = (bad: boolean) => `h-7 w-16 px-2 text-center font-mono text-xs ${bad ? 'border-destructive' : ''}`;
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-    return <label className="flex items-center gap-1.5 text-xs text-muted-foreground">{label}{children}</label>;
-}
-
 function AddButton({ n, disabled, onClick }: { n: number; disabled: boolean; onClick: () => void }) {
     return (
         <Button size="sm" variant="outline" className="h-7 text-xs" disabled={disabled} onClick={onClick}>
@@ -489,9 +466,10 @@ function RangeSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) 
     const [sides, setSides] = useState<SideName[]>(['AI']);
     const [from, setFrom]   = useState('');
     const [to, setTo]       = useState('');
+    const cols = useContext(ColsContext);
 
-    const fromParsed = parsePos(from);
-    const toParsed   = parsePos(to);
+    const fromParsed = parsePos(from, cols);
+    const toParsed   = parsePos(to, cols);
     const ri = (r: RowName) => ROWS_ORDER.indexOf(r);
 
     // Normalise so start ≤ end in column-then-row order
@@ -525,16 +503,17 @@ function CountSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) 
     const [sides, setSides] = useState<SideName[]>(['AI']);
     const [from, setFrom]   = useState('');
     const [count, setCount] = useState('');
+    const cols = useContext(ColsContext);
 
-    const fromParsed = parsePos(from);
+    const fromParsed = parsePos(from, cols);
     const countNum   = count.trim() !== '' ? parseInt(count.trim()) : null;
     const countValid = countNum !== null && !isNaN(countNum) && countNum > 0 && countNum <= 500;
     const valid      = fromParsed !== null && countValid;
-    const end        = valid ? computeEndPos(fromParsed!, countNum!) : null;
+    const end        = valid ? computeEndPos(fromParsed!, countNum!, cols) : null;
 
     const handleAdd = () => {
         if (!valid || !end) return;
-        onSelect(buildFromCount(sides, fromParsed!, countNum!));
+        onSelect(buildFromCount(sides, fromParsed!, countNum!, cols));
         setFrom('');
         setCount('');
     };
@@ -550,7 +529,7 @@ function CountSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) 
             </Field>
             {valid && (
                 <span className={`font-mono text-[11px] ${end ? 'text-muted-foreground' : 'text-destructive'}`}>
-                    {end ? `${fromParsed!.col}${fromParsed!.row} → ${end.col}${end.row}` : `Past column ${COLS}`}
+                    {end ? `${fromParsed!.col}${fromParsed!.row} → ${end.col}${end.row}` : `Past column ${cols}`}
                 </span>
             )}
             <AddButton n={valid && end ? countNum! * sides.length : 0} disabled={!valid || !end} onClick={handleAdd} />
@@ -563,10 +542,11 @@ function ZigzagSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[])
     const [from, setFrom]           = useState('');
     const [toCol, setToCol]         = useState('');
     const [direction, setDirection] = useState<'up' | 'down'>('up');
+    const cols = useContext(ColsContext);
 
-    const fromParsed = parsePos(from);
+    const fromParsed = parsePos(from, cols);
     const toColNum   = toCol.trim() !== '' ? parseInt(toCol.trim()) : null;
-    const toColValid = toColNum !== null && !isNaN(toColNum) && toColNum >= 1 && toColNum <= COLS;
+    const toColValid = toColNum !== null && !isNaN(toColNum) && toColNum >= 1 && toColNum <= cols;
     const valid      = fromParsed !== null && toColValid && toColNum! >= fromParsed.col;
     const count      = valid ? buildZigzag(sides, fromParsed!, toColNum!, direction).length : 0;
 
@@ -646,18 +626,25 @@ function SelectionToolbar({ selectedCount, onAdd, onClear, onUnload, onAssign }:
 
 // ── Specs dialog ──────────────────────────────────────────────────────────────
 
+interface Specs {
+    df_width: number | null;
+    gf_width: number | null;
+    standard_total_ends: number | null;
+    creel_type: number | null;
+}
+
 // Stays mounted while closed so the saved values survive reopening.
-function SpecsDialog({ open, onOpenChange, recordId, initialDfWidth, initialGfWidth, initialTotalEnds }: {
+function SpecsDialog({ open, onOpenChange, recordId, initial, onSaved }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     recordId: number;
-    initialDfWidth: number | null;
-    initialGfWidth: number | null;
-    initialTotalEnds: number | null;
+    initial: Specs;
+    onSaved: (specs: Specs) => void;
 }) {
-    const [dfWidth, setDfWidth]     = useState(initialDfWidth?.toString() ?? '');
-    const [gfWidth, setGfWidth]     = useState(initialGfWidth?.toString() ?? '');
-    const [totalEnds, setTotalEnds] = useState(initialTotalEnds?.toString() ?? '');
+    const [dfWidth, setDfWidth]     = useState(initial.df_width?.toString() ?? '');
+    const [gfWidth, setGfWidth]     = useState(initial.gf_width?.toString() ?? '');
+    const [totalEnds, setTotalEnds] = useState(initial.standard_total_ends?.toString() ?? '');
+    const [creelType, setCreelType] = useState(initial.creel_type?.toString() ?? 'none');
     const [saving, setSaving]       = useState(false);
     const [error, setError]         = useState<string | null>(null);
 
@@ -666,15 +653,14 @@ function SpecsDialog({ open, onOpenChange, recordId, initialDfWidth, initialGfWi
         setError(null);
         try {
             const csrf = await axios.get('/csrf-token');
-            await axios.patch(
-                `/creel-records/${recordId}/specs`,
-                {
-                    df_width:             dfWidth !== ''   ? parseFloat(dfWidth)   : null,
-                    gf_width:             gfWidth !== ''   ? parseFloat(gfWidth)   : null,
-                    standard_total_ends:  totalEnds !== '' ? parseInt(totalEnds)   : null,
-                },
-                { headers: { 'X-CSRF-TOKEN': csrf.data.csrfToken } },
-            );
+            const specs: Specs = {
+                df_width:             dfWidth !== ''   ? parseFloat(dfWidth)   : null,
+                gf_width:             gfWidth !== ''   ? parseFloat(gfWidth)   : null,
+                standard_total_ends:  totalEnds !== '' ? parseInt(totalEnds)   : null,
+                creel_type:           creelType !== 'none' ? parseInt(creelType) : null,
+            };
+            await axios.patch(`/creel-records/${recordId}/specs`, specs, { headers: { 'X-CSRF-TOKEN': csrf.data.csrfToken } });
+            onSaved(specs);
             onOpenChange(false);
         } catch (err) {
             setError(
@@ -686,6 +672,8 @@ function SpecsDialog({ open, onOpenChange, recordId, initialDfWidth, initialGfWi
             setSaving(false);
         }
     };
+
+    const guessed = creelTypeFor(null, totalEnds !== '' ? parseInt(totalEnds) : null);
 
     const specField = (label: string, value: string, set: (v: string) => void, placeholder: string) => (
         <label className="grid gap-1.5 text-sm font-medium">
@@ -702,9 +690,22 @@ function SpecsDialog({ open, onOpenChange, recordId, initialDfWidth, initialGfWi
                     <DialogDescription>Fabric widths and the standard number of ends for this order.</DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-3">
-                    {specField('DF width (mm)', dfWidth, setDfWidth, 'e.g. 150')}
-                    {specField('GF width (mm)', gfWidth, setGfWidth, 'e.g. 145')}
+                    {specField('DF width (mm)', dfWidth, setDfWidth, 'e.g. 1450')}
+                    {specField('GF width (mm)', gfWidth, setGfWidth, 'e.g. 1420')}
                     {specField('Standard total ends', totalEnds, setTotalEnds, 'e.g. 500')}
+                    <div className="grid gap-1.5 text-sm font-medium">
+                        Creel type
+                        <Select value={creelType} onValueChange={setCreelType}>
+                            <SelectTrigger aria-label="Creel type"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="none">Not set{guessed ? ` (guessed ${guessed.ends} from total ends)` : ''}</SelectItem>
+                                {Object.values(CREEL_TYPES).map((t) => (
+                                    <SelectItem key={t.ends} value={String(t.ends)}>{t.ends} ends · {t.cols} columns · {t.name}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <span className="text-xs font-normal text-muted-foreground">Sets how many columns the 3D creel shows and the eyelet boards used by the cord projection.</span>
+                    </div>
                 </div>
                 {error && <p className="text-sm text-destructive">{error}</p>}
                 <div className="flex justify-end gap-2">
@@ -893,7 +894,7 @@ function GroupBlock({ group, stats, color, open, active, dimmed, threshold, assi
 }
 
 function BatchPanel({
-    stats, fields, groupBy, groups, colors, highlighted, selectedGroup, selectedCount, unloaded, searchRef,
+    stats, fields, groupBy, groups, colors, highlighted, selectedGroup, selectedCount, unloaded, beyond, cols, searchRef,
     onGroupBy, onSelectBatch, onSelectGroup, onClearHighlight, onAssign,
 }: {
     stats: BatchStat[];
@@ -905,6 +906,8 @@ function BatchPanel({
     selectedGroup: string | null;
     selectedCount: number;
     unloaded: number;
+    beyond: number;
+    cols: number;
     searchRef: RefObject<HTMLInputElement | null>;
     onGroupBy: (field: string | null) => void;
     onSelectBatch: (batch: string) => void;
@@ -1087,6 +1090,11 @@ function BatchPanel({
             <div className="flex items-center gap-2 border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
                 <span className="size-3 shrink-0 rounded-[3px] border border-border bg-slate-200" />
                 {unloaded} position{unloaded !== 1 ? 's' : ''} unloaded
+                {beyond > 0 && (
+                    <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400" title="This creel type has fewer columns. The positions are kept; change the creel type in Specs to see them.">
+                        <TriangleAlert className="size-3" />{beyond} past col {cols} hidden
+                    </span>
+                )}
                 <span className="flex-1" />
                 {highlighted && (
                     <button type="button" onClick={onClearHighlight} className="font-medium text-foreground underline-offset-2 hover:underline">
@@ -1122,6 +1130,19 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
     const [selectMode, setSelectMode]           = useState(false);
     const [rawEditOpen, setRawEditOpen]         = useState(false);
     const [specsOpen, setSpecsOpen]             = useState(false);
+    const [projectionOpen, setProjectionOpen]   = useState(false);
+    const [focusPosition, setFocusPosition]     = useState<BatchPosition | null>(null);
+    const [cordLayout, setCordLayout]           = useState<Layout | null>(null);
+    const [specs, setSpecs] = useState<Specs>(() => ({
+        df_width:            record.metadata?.df_width ?? null,
+        gf_width:            record.metadata?.gf_width ?? null,
+        standard_total_ends: record.metadata?.standard_total_ends ?? null,
+        creel_type:          record.metadata?.creel_type ?? null,
+    }));
+    // The creel type sets how many columns exist; records without one keep the full 110-column view.
+    const creelType = creelTypeFor(specs.creel_type, specs.standard_total_ends);
+    const cols = creelType?.cols ?? COLS;
+    const totalPositions = cols * ROWS_ORDER.length * ALL_SIDES.length;
     const [saving, setSaving]                   = useState(false);
     const [saveError, setSaveError]             = useState<string | null>(null);
     const [groupByRaw, setGroupBy]              = useState<string | null>(null);
@@ -1191,7 +1212,23 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
         colorHex:    colors.get(b.batch) ?? PALETTE_HEX[0],
     })), [batchItems, counts, colors, selectedPositions]);
 
-    const occupied = useMemo(() => new Set(displayBatches.flatMap((b) => b.positions.map(posKey))).size, [displayBatches]);
+    // Batch feeding each position (first batch wins, as in the 3D view), split at the creel's last column.
+    const { owner, loadedKeys, beyond } = useMemo(() => {
+        const owner = new Map<string, string>(), loadedKeys = new Set<string>(), past = new Set<string>();
+        displayBatches.forEach((b) => b.positions.forEach((p) => {
+            const k = posKey(p);
+            if (p.column > cols) { past.add(k); return; }
+            loadedKeys.add(k);
+            if (!owner.has(k)) owner.set(k, b.batch);
+        }));
+        return { owner, loadedKeys, beyond: past.size };
+    }, [displayBatches, cols]);
+    const occupied = loadedKeys.size;
+    const finishedMeters = useMemo(() => new Map(finishedPositions.map((p) => [`${p.side}:${p.column}:${p.row}`, p.meters])), [finishedPositions]);
+    const cordLabel = useCallback((pos: BatchPosition) => {
+        const c = cordLayout && cordsOf(posKey(pos), cordLayout);
+        return c ? `LH ${c.cLH} · RH ${c.cRH}` : null;
+    }, [cordLayout]);
     const totalFinished = stats.reduce((n, s) => n + s.finished, 0);
     const totalLoaded   = stats.reduce((n, s) => n + s.loaded, 0);
 
@@ -1334,7 +1371,7 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
                 <span className="h-7 w-px bg-border" />
                 <div className="flex items-center gap-5">
                     <Kpi label="Batches" value={rawBatches.length} />
-                    <Kpi label="Loaded" value={`${occupied.toLocaleString()} / ${TOTAL_POSITIONS.toLocaleString()}`} />
+                    <Kpi label="Loaded" value={`${occupied.toLocaleString()} / ${totalPositions.toLocaleString()}`} />
                     {record.metadata?.total_weight != null && <Kpi label="Net weight" value={`${Math.round(record.metadata.total_weight).toLocaleString()} kg`} />}
                     <Kpi
                         label="Finished early"
@@ -1345,6 +1382,9 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
                 <span className="flex-1" />
                 <Button variant="outline" size="sm" onClick={() => setSpecsOpen(true)}><SlidersHorizontal />Specs</Button>
                 <Button variant="outline" size="sm" onClick={() => setRawEditOpen(true)}><Table2 />Raw data</Button>
+                <Button variant={projectionOpen ? 'secondary' : 'outline'} size="sm" aria-pressed={projectionOpen} onClick={() => setProjectionOpen((o) => !o)}>
+                    <Ruler />Projection
+                </Button>
                 {isDirty && (
                     <>
                         <span className="h-7 w-px bg-border" />
@@ -1372,7 +1412,9 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
                     highlighted={highlighted}
                     selectedGroup={selectedGroup}
                     selectedCount={selectedPositions.size}
-                    unloaded={TOTAL_POSITIONS - occupied}
+                    unloaded={totalPositions - occupied}
+                    beyond={beyond}
+                    cols={cols}
                     searchRef={searchRef}
                     onGroupBy={handleGroupBy}
                     onSelectBatch={(b) => setSelectedBatch((prev) => (prev === b ? null : b))}
@@ -1381,7 +1423,8 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
                     onAssign={handleAssignSelected}
                 />
 
-                <div className="relative min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col">
+                <div className="relative min-h-0 flex-1">
                     <Creel3DViewer
                         batches={batchItems}
                         colors={colors}
@@ -1390,6 +1433,9 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
                         visibleSides={visibleSides}
                         selectedPositions={selectedPositions}
                         onPositionToggle={selectMode ? handlePositionToggle : undefined}
+                        cols={cols}
+                        focusPosition={projectionOpen ? focusPosition : null}
+                        cordLabel={projectionOpen ? cordLabel : undefined}
                     />
 
                     <div className={`absolute left-3 top-3 z-10 flex items-center gap-2 py-1 pl-2.5 pr-1 ${overlayCard}`}>
@@ -1416,13 +1462,15 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
                     </div>
 
                     {selectMode && (
-                        <SelectionToolbar
-                            selectedCount={selectedPositions.size}
-                            onAdd={handleRangeSelect}
-                            onClear={() => setSelectedPositions(new Set())}
-                            onUnload={() => handleAssignSelected(null)}
-                            onAssign={() => searchRef.current?.focus()}
-                        />
+                        <ColsContext.Provider value={cols}>
+                            <SelectionToolbar
+                                selectedCount={selectedPositions.size}
+                                onAdd={handleRangeSelect}
+                                onClear={() => setSelectedPositions(new Set())}
+                                onUnload={() => handleAssignSelected(null)}
+                                onAssign={() => searchRef.current?.focus()}
+                            />
+                        </ColsContext.Provider>
                     )}
 
                     {saveError && (
@@ -1432,15 +1480,33 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
                         </div>
                     )}
                 </div>
+
+                {projectionOpen && (
+                    <CordProjectionPanel
+                        recordId={record.id}
+                        cfg={creelType}
+                        loaded={loadedKeys}
+                        owner={owner}
+                        colors={colors}
+                        finished={finishedMeters}
+                        width={fabricWidthCm(specs.gf_width ?? specs.df_width)}
+                        totalEnds={specs.standard_total_ends}
+                        beyond={beyond}
+                        onFocus={setFocusPosition}
+                        onLayout={setCordLayout}
+                        onOpenSpecs={() => setSpecsOpen(true)}
+                        onClose={() => setProjectionOpen(false)}
+                    />
+                )}
+                </div>
             </div>
 
             <SpecsDialog
                 open={specsOpen}
                 onOpenChange={setSpecsOpen}
                 recordId={record.id}
-                initialDfWidth={record.metadata?.df_width ?? null}
-                initialGfWidth={record.metadata?.gf_width ?? null}
-                initialTotalEnds={record.metadata?.standard_total_ends ?? null}
+                initial={specs}
+                onSaved={setSpecs}
             />
 
             {rawEditOpen && (
