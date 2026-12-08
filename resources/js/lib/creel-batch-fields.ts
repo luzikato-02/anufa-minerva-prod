@@ -55,3 +55,51 @@ export function applyFieldSheet<T extends WithCustom>(rows: T[], fields: string[
 
     return { ok: true, rows: next, fields: nextFields, updated: touched.size, unmatched };
 }
+
+// ── Legend grouping ──────────────────────────────────────────────────────────
+
+export const BLANK_GROUP = '(blank)';
+
+interface Pos { side: string; column: number; row: string }
+interface LegendBatch { batch: string; custom?: Record<string, string>; positions: Pos[] }
+
+export interface BobbinCount { loaded: number; finished: number }
+
+/** Loaded and finished-early bobbins per batch. A position claimed by several batches counts for the first, as the 3D view draws it. */
+export function countBobbins(batches: LegendBatch[], finished: Pos[]): Map<string, BobbinCount> {
+    const k = (p: Pos) => `${p.side}:${p.column}:${p.row}`;
+    const done = new Set(finished.map(k));
+    const claimed = new Set<string>();
+    const out = new Map<string, BobbinCount>();
+    for (const b of batches) {
+        const c = out.get(b.batch) ?? { loaded: 0, finished: 0 };
+        for (const p of b.positions) {
+            const key = k(p);
+            if (claimed.has(key)) continue;
+            claimed.add(key);
+            c.loaded++;
+            if (done.has(key)) c.finished++;
+        }
+        out.set(b.batch, c);
+    }
+    return out;
+}
+
+export interface BatchGroup { value: string; batches: string[]; loaded: number; finished: number }
+
+/** Batches grouped by one custom field's value, sorted naturally; batches without a value go in a last "(blank)" group. */
+export function groupBatches(batches: LegendBatch[], field: string, counts: Map<string, BobbinCount>): BatchGroup[] {
+    const map = new Map<string, BatchGroup>();
+    for (const b of batches) {
+        const value = (b.custom?.[field] ?? '').trim() || BLANK_GROUP;
+        const g = map.get(value) ?? { value, batches: [], loaded: 0, finished: 0 };
+        const c = counts.get(b.batch);
+        g.batches.push(b.batch);
+        g.loaded += c?.loaded ?? 0;
+        g.finished += c?.finished ?? 0;
+        map.set(value, g);
+    }
+    return [...map.values()].sort((a, b) =>
+        a.value === BLANK_GROUP ? 1 : b.value === BLANK_GROUP ? -1 : a.value.localeCompare(b.value, undefined, { numeric: true }),
+    );
+}

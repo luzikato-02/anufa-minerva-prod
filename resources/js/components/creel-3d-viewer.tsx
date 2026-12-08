@@ -1,6 +1,7 @@
 import { GizmoHelper, GizmoViewcube, GizmoViewport, OrbitControls, Text } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { type BatchGroup, type BobbinCount, countBobbins, groupBatches } from '@/lib/creel-batch-fields';
 import { Loader2 } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -636,11 +637,12 @@ function SceneInvalidator() {
 
 // ── Scene ─────────────────────────────────────────────────────────────────────
 
-function CreelScene({ batches, finishedPositions, onHover, camera, domElement, highlighted, visibleSides, selectedPositions, onAssignHover, onEmptyHover }: {
+function CreelScene({ batches, finishedPositions, onHover, camera, domElement, highlighted, colors, visibleSides, selectedPositions, onAssignHover, onEmptyHover }: {
     batches: BatchItem[]; finishedPositions: FinishedPosition[];
     onHover: (info: HoverInfo | null) => void;
     camera: THREE.Camera; domElement: HTMLCanvasElement;
     highlighted: Set<string> | null;
+    colors: Map<string, string>;
     visibleSides: SideName[];
     selectedPositions: Set<string>;
     onAssignHover?: (info: ClickInfo | null) => void;
@@ -727,7 +729,7 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
                     key={`${b.batch}-${batches[i].positions.length}`}
                     batch={batches[i]}
                     displayPositions={b.positions}
-                    colorHex={PALETTE_HEX[i % PALETTE_HEX.length]}
+                    colorHex={colors.get(b.batch) ?? PALETTE_HEX[i % PALETTE_HEX.length]}
                     finishedKeys={finishedKeys}
                     isSelected={highlighted?.has(b.batch) ?? false}
                     hasSelection={highlighted !== null}
@@ -776,30 +778,40 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
 
 // ── Legend ────────────────────────────────────────────────────────────────────
 
-interface FieldHighlight { field: string; value: string; }
+const BATCH_GROUPING = '__batch__';
 
-function Legend({ batches, highlighted, highlight, onSelectBatch, onHighlight, onClear }: {
+function FinishedBadge({ n, long = false }: { n: number; long?: boolean }) {
+    if (n <= 0) return null;
+    return (
+        <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400" title={`${n} finished earlier`}>
+            ⚑ {n}{long ? ' finished early' : ''}
+        </span>
+    );
+}
+
+function Legend({ batches, fields, groupBy, groups, colors, counts, highlighted, selectedGroup, onGroupBy, onSelectBatch, onSelectGroup, onClear }: {
     batches: BatchItem[];
+    fields: string[];
+    groupBy: string | null;
+    groups: BatchGroup[];
+    colors: Map<string, string>;
+    counts: Map<string, BobbinCount>;
     highlighted: Set<string> | null;
-    highlight: FieldHighlight | null;
+    selectedGroup: string | null;
+    onGroupBy: (field: string | null) => void;
     onSelectBatch: (batchId: string) => void;
-    onHighlight: (h: FieldHighlight | null) => void;
+    onSelectGroup: (value: string) => void;
     onClear: () => void;
 }) {
-    const fields = useMemo(() => [...new Set(batches.flatMap((b) => Object.keys(b.custom ?? {})))], [batches]);
-    const [field, setField] = useState<string | null>(null);
-    const activeField = highlight?.field ?? (field && fields.includes(field) ? field : fields[0]);
-    const values = useMemo(
-        () => activeField
-            ? [...new Set(batches.map((b) => b.custom?.[activeField] ?? '').filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-            : [],
-        [batches, activeField],
-    );
+    const rowClass = (active: boolean) => `flex w-full items-center gap-2 rounded px-1.5 py-1 text-left transition-colors ${
+        active ? 'bg-accent ring-1 ring-border' : highlighted ? 'opacity-40 hover:opacity-70' : 'hover:bg-accent'
+    }`;
+    const totalFinished = [...counts.values()].reduce((s, c) => s + c.finished, 0);
 
     return (
-        <div className="absolute right-3 top-3 max-h-[580px] w-52 overflow-y-auto rounded-lg border border-border bg-background/95 p-3 shadow-md backdrop-blur-sm" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="absolute right-3 top-3 max-h-[580px] w-60 overflow-y-auto rounded-lg border border-border bg-background/95 p-3 shadow-md backdrop-blur-sm" onPointerDown={(e) => e.stopPropagation()}>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Batch Legend
+                {groupBy ? `By ${groupBy}` : 'Batch Legend'}
                 {highlighted && (
                     <button
                         onClick={onClear}
@@ -809,57 +821,61 @@ function Legend({ batches, highlighted, highlight, onSelectBatch, onHighlight, o
                     </button>
                 )}
             </p>
-            {fields.length > 0 && activeField && (
+            {fields.length > 0 && (
                 <div className="mb-2 flex flex-col gap-1 border-b border-border pb-2">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Highlight by</span>
-                    <Select value={activeField} onValueChange={(f) => { setField(f); onHighlight(null); }}>
-                        <SelectTrigger className="h-7 w-full text-xs" aria-label="Highlight field"><SelectValue /></SelectTrigger>
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Group by</span>
+                    <Select value={groupBy ?? BATCH_GROUPING} onValueChange={(v) => onGroupBy(v === BATCH_GROUPING ? null : v)}>
+                        <SelectTrigger className="h-7 w-full text-xs" aria-label="Group legend by"><SelectValue /></SelectTrigger>
                         <SelectContent>
+                            <SelectItem value={BATCH_GROUPING} className="text-xs">Batch</SelectItem>
                             {fields.map((f) => <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>)}
                         </SelectContent>
                     </Select>
-                    <Select
-                        value={highlight?.value ?? ''}
-                        onValueChange={(v) => onHighlight({ field: activeField, value: v })}
-                        disabled={values.length === 0}
-                    >
-                        <SelectTrigger className="h-7 w-full text-xs" aria-label="Highlight value">
-                            <SelectValue placeholder={values.length ? 'Choose value…' : 'No values'} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {values.map((v) => <SelectItem key={v} value={v} className="text-xs">{v}</SelectItem>)}
-                        </SelectContent>
-                    </Select>
-                    {highlight && highlighted && (
-                        <span className="text-[10px] text-muted-foreground">{highlighted.size} batch{highlighted.size === 1 ? '' : 'es'} highlighted</span>
-                    )}
+                    <span className="text-[10px] text-muted-foreground">
+                        Finished early: <span className="font-semibold text-amber-600 dark:text-amber-400">{totalFinished}</span>
+                    </span>
                 </div>
             )}
             <div className="flex flex-col gap-0.5">
-                {batches.map((b, i) => {
-                    const active = highlighted?.has(b.batch) ?? false;
-                    return (
+                {groupBy
+                    ? groups.map((g) => (
+                        <button
+                            key={g.value}
+                            onClick={() => onSelectGroup(g.value)}
+                            className={rowClass(selectedGroup === g.value)}
+                            title={`Click to highlight ${groupBy}: ${g.value}`}
+                        >
+                            <span
+                                className="h-3.5 w-3.5 shrink-0 self-start rounded-sm border border-black/10 mt-0.5"
+                                style={{ backgroundColor: colors.get(g.batches[0]) }}
+                            />
+                            <span className="flex min-w-0 flex-col">
+                                <span className="truncate text-xs font-medium text-foreground">{g.value}</span>
+                                <span className="text-[10px] text-muted-foreground">
+                                    {g.batches.length} batch{g.batches.length === 1 ? '' : 'es'} · {g.loaded} bobbins
+                                </span>
+                            </span>
+                            <span className="ml-auto self-start"><FinishedBadge n={g.finished} /></span>
+                        </button>
+                    ))
+                    : batches.map((b, i) => (
                         <button
                             key={b.batch}
                             onClick={() => onSelectBatch(b.batch)}
-                            className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left transition-colors ${
-                                active
-                                    ? 'bg-accent ring-1 ring-border'
-                                    : highlighted
-                                      ? 'opacity-40 hover:opacity-70'
-                                      : 'hover:bg-accent'
-                            }`}
+                            className={rowClass(highlighted?.has(b.batch) ?? false)}
                             title={`Click to highlight ${b.batch}`}
                         >
                             <span
                                 className="h-3.5 w-3.5 shrink-0 rounded-sm border border-black/10"
-                                style={{ backgroundColor: PALETTE_HEX[i % PALETTE_HEX.length] }}
+                                style={{ backgroundColor: colors.get(b.batch) ?? PALETTE_HEX[i % PALETTE_HEX.length] }}
                             />
                             <span className="truncate font-mono text-xs text-foreground">{b.batch}</span>
-                            <span className="ml-auto shrink-0 text-xs text-muted-foreground">{b.net_weight.toFixed(0)} kg</span>
+                            <span className="ml-auto flex shrink-0 items-center gap-1">
+                                <FinishedBadge n={counts.get(b.batch)?.finished ?? 0} />
+                                <span className="text-xs text-muted-foreground">{b.net_weight.toFixed(0)} kg</span>
+                            </span>
                         </button>
-                    );
-                })}
+                    ))}
                 <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
                     <span className="h-3.5 w-3.5 shrink-0 rounded-sm border border-border" style={{ backgroundColor: EMPTY_HEX }} />
                     <span className="text-xs text-muted-foreground">Unloaded</span>
@@ -933,10 +949,11 @@ function EmptyTooltip({ info }: { info: ClickInfo }) {
 
 // memo prevents tooltip-state re-renders (setHovered / setEmptyHover) from cascading
 // into the R3F Canvas and triggering scene reconciliation during a click.
-const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, onHover, highlighted, visibleSides, selectedPositions, onReady, onAssignHover, onEmptyHover }: {
+const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, onHover, highlighted, colors, visibleSides, selectedPositions, onReady, onAssignHover, onEmptyHover }: {
     batches: BatchItem[]; finishedPositions: FinishedPosition[];
     onHover: (info: HoverInfo | null) => void;
     highlighted: Set<string> | null;
+    colors: Map<string, string>;
     visibleSides: SideName[];
     selectedPositions: Set<string>;
     onReady?: () => void;
@@ -972,6 +989,7 @@ const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, on
                         camera={cameraRef.current}
                         domElement={domElemRef.current}
                         highlighted={highlighted}
+                        colors={colors}
                         visibleSides={visibleSides}
                         selectedPositions={selectedPositions}
                         onAssignHover={onAssignHover}
@@ -1038,25 +1056,42 @@ export function Creel3DViewer({
         setEmptyHover(info);
     }, []);
 
-    const [highlight, setHighlight] = useState<FieldHighlight | null>(null);
+    const [groupByRaw, setGroupBy]          = useState<string | null>(null);
+    const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
 
-    const handleSelectBatch = (batchId: string) => {
-        setHighlight(null);
+    const fields  = useMemo(() => [...new Set(batches.flatMap((b) => Object.keys(b.custom ?? {})))], [batches]);
+    const groupBy = groupByRaw && fields.includes(groupByRaw) ? groupByRaw : null; // field may have been removed
+    const counts  = useMemo(() => countBobbins(batches, finishedPositions), [batches, finishedPositions]);
+    const groups  = useMemo(() => (groupBy ? groupBatches(batches, groupBy, counts) : []), [batches, groupBy, counts]);
+
+    // Bobbin colours: per batch, or one colour per group when grouping by a field.
+    // Memoised (like `highlighted`) so SceneWrapper's memo still skips tooltip-only re-renders.
+    const colors = useMemo(() => {
+        const m = new Map<string, string>();
+        if (groupBy) groups.forEach((g, gi) => g.batches.forEach((b) => m.set(b, PALETTE_HEX[gi % PALETTE_HEX.length])));
+        else batches.forEach((b, i) => m.set(b.batch, PALETTE_HEX[i % PALETTE_HEX.length]));
+        return m;
+    }, [batches, groupBy, groups]);
+
+    const handleSelectBatch = (batchId: string) =>
         setSelectedBatch((prev) => (prev === batchId ? null : batchId));
-    };
-    const handleHighlight = (h: FieldHighlight | null) => {
+    const handleSelectGroup = (value: string) =>
+        setSelectedGroup((prev) => (prev === value ? null : value));
+    const handleGroupBy = (field: string | null) => {
         setSelectedBatch(null);
-        setHighlight(h);
+        setSelectedGroup(null);
+        setGroupBy(field);
     };
-    const clearHighlight = () => { setSelectedBatch(null); setHighlight(null); };
+    const clearHighlight = () => { setSelectedBatch(null); setSelectedGroup(null); };
 
-    // Batches to make glow: one clicked batch, or every batch whose custom field matches.
-    // Memoised so SceneWrapper's memo still skips tooltip-only re-renders.
+    // Batches to make glow: one clicked batch (batch mode) or every batch in the clicked group.
     const highlighted = useMemo<Set<string> | null>(() => {
-        if (selectedBatch) return new Set([selectedBatch]);
-        if (highlight) return new Set(batches.filter((b) => b.custom?.[highlight.field] === highlight.value).map((b) => b.batch));
-        return null;
-    }, [selectedBatch, highlight, batches]);
+        if (groupBy) {
+            const g = groups.find((x) => x.value === selectedGroup);
+            return g ? new Set(g.batches) : null;
+        }
+        return selectedBatch ? new Set([selectedBatch]) : null;
+    }, [groupBy, groups, selectedGroup, selectedBatch]);
 
     const pointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
@@ -1107,13 +1142,27 @@ export function Creel3DViewer({
                 finishedPositions={finishedPositions}
                 onHover={setHovered}
                 highlighted={highlighted}
+                colors={colors}
                 visibleSides={visibleSides}
                 selectedPositions={selectedPositions}
                 onReady={handleSceneReady}
                 onAssignHover={handleAssignHover}
                 onEmptyHover={handleEmptyHover}
             />
-            <Legend batches={batches} highlighted={highlighted} highlight={highlight} onSelectBatch={handleSelectBatch} onHighlight={handleHighlight} onClear={clearHighlight} />
+            <Legend
+                batches={batches}
+                fields={fields}
+                groupBy={groupBy}
+                groups={groups}
+                colors={colors}
+                counts={counts}
+                highlighted={highlighted}
+                selectedGroup={selectedGroup}
+                onGroupBy={handleGroupBy}
+                onSelectBatch={handleSelectBatch}
+                onSelectGroup={handleSelectGroup}
+                onClear={clearHighlight}
+            />
             {hovered && <Tooltip info={hovered} />}
             {!hovered && emptyHover && <EmptyTooltip info={emptyHover} />}
             <div
