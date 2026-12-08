@@ -1,4 +1,4 @@
-import { type BatchPosition, type RowName, type SideName, Creel3DViewer, PALETTE_HEX } from '@/components/creel-3d-viewer';
+import { type BatchPosition, type RowName, type SideName, COLS, Creel3DViewer, PALETTE_HEX } from '@/components/creel-3d-viewer';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/table';
 import { Head } from '@inertiajs/react';
 import axios from 'axios';
-import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, Loader2, Save, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, Loader2, Plus, Save, X } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 
 // ── types ─────────────────────────────────────────────────────────────────────
@@ -33,6 +33,7 @@ interface RawBatch {
     material: string | null;
     shift_load?: string;
     user_name?: string | null;
+    custom?: Record<string, string>;
 }
 
 interface AssignedBatch {
@@ -48,6 +49,7 @@ interface BatchItem {
     creel_to: string;
     count: number;
     material: string | null;
+    custom: Record<string, string>;
     positions: BatchPosition[];
 }
 
@@ -96,9 +98,28 @@ function RawDataDialog({
     const [rows, setRows]   = useState<RawBatch[]>(() => initialRaw.map((r) => ({ ...r })));
     const [saving, setSaving] = useState(false);
     const [error, setError]   = useState<string | null>(null);
+    const [fields, setFields] = useState<string[]>(() => [...new Set(initialRaw.flatMap((r) => Object.keys(r.custom ?? {})))]);
+    const [newField, setNewField] = useState('');
 
     const update = (i: number, field: keyof RawBatch, val: string | number) =>
         setRows((prev) => prev.map((r, j) => (j === i ? { ...r, [field]: val } : r)));
+
+    const updateCustom = (i: number, field: string, val: string) =>
+        setRows((prev) => prev.map((r, j) => (j === i ? { ...r, custom: { ...r.custom, [field]: val } } : r)));
+
+    const addField = () => {
+        const name = newField.trim();
+        if (name && !fields.includes(name)) setFields((prev) => [...prev, name]);
+        setNewField('');
+    };
+
+    const removeField = (name: string) => {
+        setFields((prev) => prev.filter((f) => f !== name));
+        setRows((prev) => prev.map((r) => ({
+            ...r,
+            custom: Object.fromEntries(Object.entries(r.custom ?? {}).filter(([k]) => k !== name)),
+        })));
+    };
 
     const handleSave = async () => {
         setSaving(true);
@@ -107,7 +128,8 @@ function RawDataDialog({
             const csrf = await axios.get('/csrf-token');
             const res  = await axios.patch(
                 `/creel-records/${recordId}/raw`,
-                { raw_batches: rows },
+                // Every row carries every field so a just-added, still-empty column survives the save.
+                { raw_batches: rows.map((r) => ({ ...r, custom: Object.fromEntries(fields.map((f) => [f, r.custom?.[f] ?? ''])) })) },
                 { headers: { 'X-CSRF-TOKEN': csrf.data.csrfToken } },
             );
             onSaved(res.data.raw_batches);
@@ -132,7 +154,21 @@ function RawDataDialog({
                     </DialogDescription>
                 </DialogHeader>
 
-                <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="flex items-center gap-2">
+                    <Input
+                        value={newField}
+                        onChange={(e) => setNewField(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') addField(); }}
+                        placeholder="New field name, e.g. Machine No."
+                        maxLength={50}
+                        className="h-8 w-64 text-xs"
+                    />
+                    <Button size="sm" variant="outline" onClick={addField} disabled={!newField.trim() || fields.length >= 20}>
+                        <Plus className="mr-1 h-3.5 w-3.5" />Add field
+                    </Button>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-auto">
                     <Table>
                         <TableHeader className="sticky top-0 z-10 bg-background">
                             <TableRow>
@@ -143,6 +179,22 @@ function RawDataDialog({
                                 <TableHead className="w-[90px]">From</TableHead>
                                 <TableHead className="w-[90px]">To</TableHead>
                                 <TableHead className="w-[80px] text-right">Quota</TableHead>
+                                {fields.map((f) => (
+                                    <TableHead key={f} className="min-w-[130px]">
+                                        <span className="inline-flex items-center gap-1">
+                                            {f}
+                                            <button
+                                                type="button"
+                                                onClick={() => removeField(f)}
+                                                className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                                                aria-label={`Remove field ${f}`}
+                                                title={`Remove field ${f}`}
+                                            >
+                                                <X className="h-3 w-3" />
+                                            </button>
+                                        </span>
+                                    </TableHead>
+                                ))}
                             </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -180,6 +232,17 @@ function RawDataDialog({
                                             className="h-7 px-2 text-right text-xs"
                                         />
                                     </TableCell>
+                                    {fields.map((f) => (
+                                        <TableCell key={f}>
+                                            <Input
+                                                value={r.custom?.[f] ?? ''}
+                                                onChange={(e) => updateCustom(i, f, e.target.value)}
+                                                maxLength={255}
+                                                aria-label={`${f} for ${r.batch}`}
+                                                className="h-7 px-2 text-xs"
+                                            />
+                                        </TableCell>
+                                    ))}
                                 </TableRow>
                             ))}
                         </TableBody>
@@ -214,7 +277,7 @@ function parsePos(s: string): { col: number; row: RowName } | null {
     const m = s.trim().toUpperCase().match(/^(\d+)([A-E])$/);
     if (!m) return null;
     const col = parseInt(m[1]);
-    if (col < 1 || col > 100) return null;
+    if (col < 1 || col > COLS) return null;
     return { col, row: m[2] as RowName };
 }
 
@@ -392,7 +455,7 @@ function buildFromCount(
     const positions: BatchPosition[] = [];
     let col    = start.col;
     let rowIdx = ROWS_ORDER.indexOf(start.row);
-    for (let n = 0; n < countPerSide && col <= 100; n++) {
+    for (let n = 0; n < countPerSide && col <= COLS; n++) {
         for (const side of sides) {
             positions.push({ side, column: col, row: ROWS_ORDER[rowIdx] });
         }
@@ -409,7 +472,7 @@ function computeEndPos(
     if (countPerSide <= 0) return null;
     const linearEnd = (start.col - 1) * 5 + ROWS_ORDER.indexOf(start.row) + countPerSide - 1;
     const endCol = Math.floor(linearEnd / 5) + 1;
-    if (endCol > 100) return null;
+    if (endCol > COLS) return null;
     return { col: endCol, row: ROWS_ORDER[linearEnd % 5] };
 }
 
@@ -500,7 +563,7 @@ function CountSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) 
                             </p>
                         )}
                         {valid && !end && (
-                            <p className="mt-1 text-[10px] text-destructive">Exceeds column 100</p>
+                            <p className="mt-1 text-[10px] text-destructive">Exceeds column {COLS}</p>
                         )}
                     </div>
 
@@ -529,7 +592,7 @@ function ZigzagSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[])
 
     const fromParsed = parsePos(from);
     const toColNum   = toCol.trim() !== '' ? parseInt(toCol.trim()) : null;
-    const toColValid = toColNum !== null && !isNaN(toColNum) && toColNum >= 1 && toColNum <= 100;
+    const toColValid = toColNum !== null && !isNaN(toColNum) && toColNum >= 1 && toColNum <= COLS;
     const valid      = fromParsed !== null && toColValid && toColNum! >= fromParsed.col;
 
     // Preview path using a single side so it's col→row steps, not multiplied by sides
@@ -791,6 +854,7 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
             creel_to:   rb.creel_to,
             count:      rb.count,
             material:   rb.material ?? null,
+            custom:     rb.custom ?? {},
             positions:  assigned?.positions ?? [],
         };
     }), [rawBatches, displayBatches]);
