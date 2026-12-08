@@ -1,4 +1,4 @@
-import { type BatchPosition, type RowName, type SideName, COLS, Creel3DViewer, PALETTE_HEX } from '@/components/creel-3d-viewer';
+import { type BatchPosition, type RowName, type SideName, COLS, Creel3DViewer, PALETTE_HEX, TOTAL_POSITIONS } from '@/components/creel-3d-viewer';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -8,6 +8,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
     Table,
     TableBody,
@@ -18,9 +19,13 @@ import {
 } from '@/components/ui/table';
 import { Head } from '@inertiajs/react';
 import axios from 'axios';
-import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, FileSpreadsheet, Loader2, Plus, Save, X } from 'lucide-react';
-import { applyFieldSheet } from '@/lib/creel-batch-fields';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+    Activity, AlertCircle, ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight, CircleOff, FileSpreadsheet, Flag, Hash,
+    Loader2, MousePointerClick, MoveHorizontal, Plus, Rotate3d, Save, Search, SlidersHorizontal, SquareDashedMousePointer, Table2, X,
+} from 'lucide-react';
+import { applyFieldSheet, type BatchGroup, BLANK_GROUP, countBobbins, groupBatches } from '@/lib/creel-batch-fields';
+import { loadFromLocalStorage, saveToLocalStorage } from '@/lib/localStorage';
+import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // ── types ─────────────────────────────────────────────────────────────────────
 
@@ -320,9 +325,14 @@ function RawDataDialog({
     );
 }
 
-// ── RangeSelectForm ───────────────────────────────────────────────────────────
+// ── Position helpers ──────────────────────────────────────────────────────────
 
 const ROWS_ORDER: RowName[] = ['A', 'B', 'C', 'D', 'E'];
+const ALL_SIDES: SideName[] = ['AI', 'AO', 'BI', 'BO'];
+
+function posKey(p: BatchPosition) {
+    return `${p.side}:${p.column}:${p.row}`;
+}
 
 function parsePos(s: string): { col: number; row: RowName } | null {
     const m = s.trim().toUpperCase().match(/^(\d+)([A-E])$/);
@@ -376,128 +386,7 @@ function buildZigzag(
     return positions;
 }
 
-function RangeSelectForm({ onSelect }: {
-    onSelect: (positions: BatchPosition[]) => void;
-}) {
-    const [open, setOpen]   = useState(false);
-    const [sides, setSides] = useState<SideName[]>(['AI']);
-    const [from, setFrom]   = useState('');
-    const [to, setTo]       = useState('');
-
-    const toggleSide = (s: SideName) =>
-        setSides((prev) =>
-            prev.includes(s)
-                ? prev.length > 1 ? prev.filter((x) => x !== s) : prev
-                : [...prev, s],
-        );
-
-    const fromParsed = parsePos(from);
-    const toParsed   = parsePos(to);
-
-    // Normalise so start ≤ end in column-then-row order
-    const getRange = () => {
-        if (!fromParsed || !toParsed) return null;
-        const ri = (r: RowName) => ROWS_ORDER.indexOf(r);
-        const aFirst =
-            fromParsed.col < toParsed.col ||
-            (fromParsed.col === toParsed.col && ri(fromParsed.row) <= ri(toParsed.row));
-        return aFirst
-            ? { start: fromParsed, end: toParsed }
-            : { start: toParsed,   end: fromParsed };
-    };
-
-    const range = getRange();
-
-    const count = range
-        ? sides.length * (() => {
-            const { start, end } = range;
-            const ri = (r: RowName) => ROWS_ORDER.indexOf(r);
-            if (start.col === end.col) return ri(end.row) - ri(start.row) + 1;
-            return (ROWS_ORDER.length - ri(start.row))
-                + (end.col - start.col - 1) * ROWS_ORDER.length
-                + (ri(end.row) + 1);
-        })()
-        : 0;
-
-    const valid = range !== null && sides.length > 0;
-
-    const handleAdd = () => {
-        if (!range) return;
-        onSelect(buildRange(sides, range.start, range.end));
-    };
-
-    return (
-        <div className="border-b border-border">
-            <button
-                onClick={() => setOpen((p) => !p)}
-                className="flex w-full items-center justify-between px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:bg-accent/50"
-            >
-                <span>Range Select</span>
-                <span className="text-[9px]">{open ? '▲' : '▼'}</span>
-            </button>
-
-            {open && (
-                <div className="space-y-2 px-3 pb-3">
-                    {/* Side */}
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">Side</p>
-                        <div className="flex gap-1">
-                            {(['AI', 'AO', 'BI', 'BO'] as SideName[]).map((s) => (
-                                <button
-                                    key={s}
-                                    onClick={() => toggleSide(s)}
-                                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                                        sides.includes(s)
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                                    }`}
-                                >
-                                    {s}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* From / To */}
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">Range (col + row)</p>
-                        <div className="flex items-center gap-1.5">
-                            <Input
-                                value={from}
-                                onChange={(e) => setFrom(e.target.value.toUpperCase())}
-                                className={`h-7 w-16 px-2 text-center font-mono text-xs ${from && !fromParsed ? 'border-destructive' : ''}`}
-                                placeholder="1A"
-                                maxLength={4}
-                            />
-                            <span className="text-[10px] text-muted-foreground">→</span>
-                            <Input
-                                value={to}
-                                onChange={(e) => setTo(e.target.value.toUpperCase())}
-                                className={`h-7 w-16 px-2 text-center font-mono text-xs ${to && !toParsed ? 'border-destructive' : ''}`}
-                                placeholder="12E"
-                                maxLength={4}
-                            />
-                        </div>
-                        <p className="mt-1 text-[10px] text-muted-foreground/60">e.g. 1A → 12E selects 1A,1B…1E,2A…12E</p>
-                    </div>
-
-                    <Button
-                        size="sm"
-                        className="h-6 w-full text-xs"
-                        disabled={!valid}
-                        onClick={handleAdd}
-                    >
-                        Add {count > 0 ? count : ''} to Selection
-                    </Button>
-                </div>
-            )}
-        </div>
-    );
-}
-
-// ── CountSelectForm ───────────────────────────────────────────────────────────
 // Start position + count: 1A + 9 → 1A,1B,1C,1D,1E,2A,2B,2C,2D
-
 function buildFromCount(
     sides: SideName[],
     start: { col: number; row: RowName },
@@ -527,8 +416,112 @@ function computeEndPos(
     return { col: endCol, row: ROWS_ORDER[linearEnd % 5] };
 }
 
+// ── Small shared controls ─────────────────────────────────────────────────────
+
+/** Segmented control; `active` decides which items look pressed. */
+function Segmented<T extends string>({ items, active, onPick, label, size = 'sm' }: {
+    items: { value: T; label: ReactNode; title?: string }[];
+    active: (v: T) => boolean;
+    onPick: (v: T) => void;
+    label: string;
+    size?: 'sm' | 'md';
+}) {
+    return (
+        <div className="flex gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label={label}>
+            {items.map((it) => (
+                <button
+                    key={it.value}
+                    type="button"
+                    title={it.title}
+                    aria-pressed={active(it.value)}
+                    onClick={() => onPick(it.value)}
+                    className={`flex items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors ${size === 'md' ? 'h-7' : 'h-6'} ${
+                        active(it.value) ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                >
+                    {it.label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function SideChips({ sides, onChange }: { sides: SideName[]; onChange: (s: SideName[]) => void }) {
+    const toggle = (s: SideName) =>
+        onChange(sides.includes(s) ? (sides.length > 1 ? sides.filter((x) => x !== s) : sides) : [...sides, s]);
+    return (
+        <div className="flex items-center gap-1" role="group" aria-label="Sides to select on">
+            <span className="mr-0.5 text-xs text-muted-foreground">Side</span>
+            {ALL_SIDES.map((s) => (
+                <button
+                    key={s}
+                    type="button"
+                    aria-pressed={sides.includes(s)}
+                    onClick={() => toggle(s)}
+                    className={`h-7 rounded-md px-2 font-mono text-xs font-medium transition-colors ${
+                        sides.includes(s) ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
+                    }`}
+                >
+                    {s}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+const posInputClass = (bad: boolean) => `h-7 w-16 px-2 text-center font-mono text-xs ${bad ? 'border-destructive' : ''}`;
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+    return <label className="flex items-center gap-1.5 text-xs text-muted-foreground">{label}{children}</label>;
+}
+
+function AddButton({ n, disabled, onClick }: { n: number; disabled: boolean; onClick: () => void }) {
+    return (
+        <Button size="sm" variant="outline" className="h-7 text-xs" disabled={disabled} onClick={onClick}>
+            Add {n > 0 ? n : ''} to selection
+        </Button>
+    );
+}
+
+// ── Selection methods (shown in the selection toolbar) ────────────────────────
+
+function RangeSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) => void }) {
+    const [sides, setSides] = useState<SideName[]>(['AI']);
+    const [from, setFrom]   = useState('');
+    const [to, setTo]       = useState('');
+
+    const fromParsed = parsePos(from);
+    const toParsed   = parsePos(to);
+    const ri = (r: RowName) => ROWS_ORDER.indexOf(r);
+
+    // Normalise so start ≤ end in column-then-row order
+    const range = fromParsed && toParsed
+        ? (fromParsed.col < toParsed.col || (fromParsed.col === toParsed.col && ri(fromParsed.row) <= ri(toParsed.row))
+            ? { start: fromParsed, end: toParsed }
+            : { start: toParsed, end: fromParsed })
+        : null;
+
+    const count = range
+        ? sides.length * (range.start.col === range.end.col
+            ? ri(range.end.row) - ri(range.start.row) + 1
+            : (ROWS_ORDER.length - ri(range.start.row)) + (range.end.col - range.start.col - 1) * ROWS_ORDER.length + (ri(range.end.row) + 1))
+        : 0;
+
+    return (
+        <>
+            <SideChips sides={sides} onChange={setSides} />
+            <Field label="From">
+                <Input value={from} onChange={(e) => setFrom(e.target.value.toUpperCase())} className={posInputClass(!!from && !fromParsed)} placeholder="1A" maxLength={4} />
+            </Field>
+            <Field label="To">
+                <Input value={to} onChange={(e) => setTo(e.target.value.toUpperCase())} className={posInputClass(!!to && !toParsed)} placeholder="12E" maxLength={4} />
+            </Field>
+            <AddButton n={count} disabled={!range} onClick={() => range && onSelect(buildRange(sides, range.start, range.end))} />
+        </>
+    );
+}
+
 function CountSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) => void }) {
-    const [open, setOpen]   = useState(false);
     const [sides, setSides] = useState<SideName[]>(['AI']);
     const [from, setFrom]   = useState('');
     const [count, setCount] = useState('');
@@ -539,13 +532,6 @@ function CountSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) 
     const valid      = fromParsed !== null && countValid;
     const end        = valid ? computeEndPos(fromParsed!, countNum!) : null;
 
-    const toggleSide = (s: SideName) =>
-        setSides((prev) =>
-            prev.includes(s)
-                ? prev.length > 1 ? prev.filter((x) => x !== s) : prev
-                : [...prev, s],
-        );
-
     const handleAdd = () => {
         if (!valid || !end) return;
         onSelect(buildFromCount(sides, fromParsed!, countNum!));
@@ -554,88 +540,25 @@ function CountSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) 
     };
 
     return (
-        <div className="border-b border-border">
-            <button
-                onClick={() => setOpen((p) => !p)}
-                className="flex w-full items-center justify-between px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:bg-accent/50"
-            >
-                <span>Count Select</span>
-                <span className="text-[9px]">{open ? '▲' : '▼'}</span>
-            </button>
-
-            {open && (
-                <div className="space-y-2 px-3 pb-3">
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">Side</p>
-                        <div className="flex gap-1">
-                            {(['AI', 'AO', 'BI', 'BO'] as SideName[]).map((s) => (
-                                <button
-                                    key={s}
-                                    onClick={() => toggleSide(s)}
-                                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                                        sides.includes(s)
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                                    }`}
-                                >
-                                    {s}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">Start · Count per side</p>
-                        <div className="flex items-center gap-1.5">
-                            <Input
-                                value={from}
-                                onChange={(e) => setFrom(e.target.value.toUpperCase())}
-                                className={`h-7 w-16 px-2 text-center font-mono text-xs ${from && !fromParsed ? 'border-destructive' : ''}`}
-                                placeholder="1A"
-                                maxLength={4}
-                            />
-                            <span className="text-[10px] text-muted-foreground">+</span>
-                            <Input
-                                value={count}
-                                onChange={(e) => setCount(e.target.value.replace(/\D/g, ''))}
-                                className={`h-7 w-16 px-2 text-center font-mono text-xs ${count && !countValid ? 'border-destructive' : ''}`}
-                                placeholder="10"
-                                maxLength={3}
-                            />
-                        </div>
-                        {valid && end && (
-                            <p className="mt-1 font-mono text-[10px] text-muted-foreground">
-                                {fromParsed!.col}{fromParsed!.row} → {end.col}{end.row}
-                                {sides.length > 1 && (
-                                    <span className="ml-1 text-muted-foreground/60">
-                                        ({countNum} × {sides.length})
-                                    </span>
-                                )}
-                            </p>
-                        )}
-                        {valid && !end && (
-                            <p className="mt-1 text-[10px] text-destructive">Exceeds column {COLS}</p>
-                        )}
-                    </div>
-
-                    <Button
-                        size="sm"
-                        className="h-6 w-full text-xs"
-                        disabled={!valid || !end}
-                        onClick={handleAdd}
-                    >
-                        Add {valid && end ? countNum! * sides.length : ''} to Selection
-                    </Button>
-                </div>
+        <>
+            <SideChips sides={sides} onChange={setSides} />
+            <Field label="Start">
+                <Input value={from} onChange={(e) => setFrom(e.target.value.toUpperCase())} className={posInputClass(!!from && !fromParsed)} placeholder="1A" maxLength={4} />
+            </Field>
+            <Field label="Count">
+                <Input value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ''))} className={posInputClass(!!count && !countValid)} placeholder="10" maxLength={3} />
+            </Field>
+            {valid && (
+                <span className={`font-mono text-[11px] ${end ? 'text-muted-foreground' : 'text-destructive'}`}>
+                    {end ? `${fromParsed!.col}${fromParsed!.row} → ${end.col}${end.row}` : `Past column ${COLS}`}
+                </span>
             )}
-        </div>
+            <AddButton n={valid && end ? countNum! * sides.length : 0} disabled={!valid || !end} onClick={handleAdd} />
+        </>
     );
 }
 
-// ── ZigzagSelectForm ──────────────────────────────────────────────────────────
-
 function ZigzagSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[]) => void }) {
-    const [open, setOpen]           = useState(false);
     const [sides, setSides]         = useState<SideName[]>(['AI']);
     const [from, setFrom]           = useState('');
     const [toCol, setToCol]         = useState('');
@@ -645,21 +568,7 @@ function ZigzagSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[])
     const toColNum   = toCol.trim() !== '' ? parseInt(toCol.trim()) : null;
     const toColValid = toColNum !== null && !isNaN(toColNum) && toColNum >= 1 && toColNum <= COLS;
     const valid      = fromParsed !== null && toColValid && toColNum! >= fromParsed.col;
-
-    // Preview path using a single side so it's col→row steps, not multiplied by sides
-    const previewSteps = valid
-        ? buildZigzag(['AI'], fromParsed!, toColNum!, direction).slice(0, 7)
-        : [];
-    const count = valid
-        ? buildZigzag(sides, fromParsed!, toColNum!, direction).length
-        : 0;
-
-    const toggleSide = (s: SideName) =>
-        setSides((prev) =>
-            prev.includes(s)
-                ? prev.length > 1 ? prev.filter((x) => x !== s) : prev
-                : [...prev, s],
-        );
+    const count      = valid ? buildZigzag(sides, fromParsed!, toColNum!, direction).length : 0;
 
     const handleAdd = () => {
         if (!valid) return;
@@ -669,115 +578,87 @@ function ZigzagSelectForm({ onSelect }: { onSelect: (positions: BatchPosition[])
     };
 
     return (
-        <div className="border-b border-border">
-            <button
-                onClick={() => setOpen((p) => !p)}
-                className="flex w-full items-center justify-between px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:bg-accent/50"
-            >
-                <span>Zigzag Select</span>
-                <span className="text-[9px]">{open ? '▲' : '▼'}</span>
-            </button>
+        <>
+            <SideChips sides={sides} onChange={setSides} />
+            <Field label="Start">
+                <Input value={from} onChange={(e) => setFrom(e.target.value.toUpperCase())} className={posInputClass(!!from && !fromParsed)} placeholder="14A" maxLength={4} />
+            </Field>
+            <Field label="To col">
+                <Input value={toCol} onChange={(e) => setToCol(e.target.value.replace(/\D/g, ''))} className={posInputClass(!!toCol && !toColValid)} placeholder="30" maxLength={3} />
+            </Field>
+            <Segmented
+                label="Initial direction"
+                items={[{ value: 'up', label: '↑ to E', title: 'Start moving toward row E' }, { value: 'down', label: '↓ to A', title: 'Start moving toward row A' }]}
+                active={(d) => d === direction}
+                onPick={setDirection}
+                size="md"
+            />
+            <AddButton n={count} disabled={!valid} onClick={handleAdd} />
+        </>
+    );
+}
 
-            {open && (
-                <div className="space-y-2 px-3 pb-3">
-                    {/* Side */}
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">Side</p>
-                        <div className="flex gap-1">
-                            {(['AI', 'AO', 'BI', 'BO'] as SideName[]).map((s) => (
-                                <button
-                                    key={s}
-                                    onClick={() => toggleSide(s)}
-                                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                                        sides.includes(s)
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                                    }`}
-                                >
-                                    {s}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
+type SelectMethod = 'click' | 'count' | 'range' | 'zigzag';
 
-                    {/* From / To column */}
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">Start → end column</p>
-                        <div className="flex items-center gap-1.5">
-                            <Input
-                                value={from}
-                                onChange={(e) => setFrom(e.target.value.toUpperCase())}
-                                className={`h-7 w-16 px-2 text-center font-mono text-xs ${from && !fromParsed ? 'border-destructive' : ''}`}
-                                placeholder="14A"
-                                maxLength={4}
-                            />
-                            <span className="text-[10px] text-muted-foreground">→ col</span>
-                            <Input
-                                value={toCol}
-                                onChange={(e) => setToCol(e.target.value.replace(/\D/g, ''))}
-                                className={`h-7 w-14 px-2 text-center font-mono text-xs ${toCol && !toColValid ? 'border-destructive' : ''}`}
-                                placeholder="30"
-                                maxLength={3}
-                            />
-                        </div>
-                    </div>
-
-                    {/* Direction */}
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">Initial direction</p>
-                        <div className="flex gap-1">
-                            {(['up', 'down'] as const).map((d) => (
-                                <button
-                                    key={d}
-                                    onClick={() => setDirection(d)}
-                                    className={`rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                                        direction === d
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                                    }`}
-                                >
-                                    {d === 'up' ? '↑ Up (→E)' : '↓ Down (→A)'}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Path preview */}
-                    {previewSteps.length > 0 && (
-                        <p className="font-mono text-[10px] leading-relaxed text-muted-foreground">
-                            {previewSteps.map((p) => `${p.column}${p.row}`).join(' → ')}
-                            {count / sides.length > previewSteps.length ? ' …' : ''}
-                        </p>
-                    )}
-
-                    <Button
-                        size="sm"
-                        className="h-6 w-full text-xs"
-                        disabled={!valid}
-                        onClick={handleAdd}
-                    >
-                        Add {count > 0 ? count : ''} to Selection
+function SelectionToolbar({ selectedCount, onAdd, onClear, onUnload, onAssign }: {
+    selectedCount: number;
+    onAdd: (positions: BatchPosition[]) => void;
+    onClear: () => void;
+    onUnload: () => void;
+    onAssign: () => void;
+}) {
+    const [method, setMethod] = useState<SelectMethod>('click');
+    return (
+        <div className="absolute bottom-12 left-1/2 z-10 max-w-[calc(100%-1.5rem)] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-background shadow-xl">
+            <div className="flex flex-wrap items-center gap-3 p-2">
+                <Segmented
+                    label="Selection method"
+                    size="md"
+                    items={[
+                        { value: 'click',  label: <><MousePointerClick className="size-3.5" />Click</> },
+                        { value: 'count',  label: <><Hash className="size-3.5" />Count</> },
+                        { value: 'range',  label: <><MoveHorizontal className="size-3.5" />Range</> },
+                        { value: 'zigzag', label: <><Activity className="size-3.5" />Zigzag</> },
+                    ]}
+                    active={(m) => m === method}
+                    onPick={setMethod}
+                />
+                {method === 'click'  && <p className="pr-2 text-xs text-muted-foreground">Click bobbins in the view to add or remove them.</p>}
+                {method === 'count'  && <CountSelectForm onSelect={onAdd} />}
+                {method === 'range'  && <RangeSelectForm onSelect={onAdd} />}
+                {method === 'zigzag' && <ZigzagSelectForm onSelect={onAdd} />}
+            </div>
+            {selectedCount > 0 && (
+                <div className="flex items-center gap-2.5 border-t border-border bg-muted/50 py-2 pl-3.5 pr-2">
+                    <span className="size-2 rounded-full bg-yellow-400" />
+                    <span className="text-xs font-semibold">{selectedCount} bobbin{selectedCount !== 1 ? 's' : ''} selected</span>
+                    <span className="flex-1" />
+                    <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={onClear}><X className="size-3.5" />Clear</Button>
+                    <Button size="sm" variant="outline" className="h-7 border-destructive/30 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={onUnload}>
+                        <CircleOff className="size-3.5" />Unload
                     </Button>
+                    <Button size="sm" className="h-7 text-xs" onClick={onAssign}>Assign to batch…</Button>
                 </div>
             )}
         </div>
     );
 }
 
-// ── SpecsForm ─────────────────────────────────────────────────────────────────
+// ── Specs dialog ──────────────────────────────────────────────────────────────
 
-function SpecsForm({ recordId, initialDfWidth, initialGfWidth, initialTotalEnds }: {
+// Stays mounted while closed so the saved values survive reopening.
+function SpecsDialog({ open, onOpenChange, recordId, initialDfWidth, initialGfWidth, initialTotalEnds }: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
     recordId: number;
     initialDfWidth: number | null;
     initialGfWidth: number | null;
     initialTotalEnds: number | null;
 }) {
-    const [open, setOpen]           = useState(false);
     const [dfWidth, setDfWidth]     = useState(initialDfWidth?.toString() ?? '');
     const [gfWidth, setGfWidth]     = useState(initialGfWidth?.toString() ?? '');
     const [totalEnds, setTotalEnds] = useState(initialTotalEnds?.toString() ?? '');
     const [saving, setSaving]       = useState(false);
-    const [saved, setSaved]         = useState(false);
     const [error, setError]         = useState<string | null>(null);
 
     const handleSave = async () => {
@@ -794,8 +675,7 @@ function SpecsForm({ recordId, initialDfWidth, initialGfWidth, initialTotalEnds 
                 },
                 { headers: { 'X-CSRF-TOKEN': csrf.data.csrfToken } },
             );
-            setSaved(true);
-            setTimeout(() => setSaved(false), 2000);
+            onOpenChange(false);
         } catch (err) {
             setError(
                 axios.isAxiosError(err) && err.response?.data?.message
@@ -807,76 +687,429 @@ function SpecsForm({ recordId, initialDfWidth, initialGfWidth, initialTotalEnds 
         }
     };
 
+    const specField = (label: string, value: string, set: (v: string) => void, placeholder: string) => (
+        <label className="grid gap-1.5 text-sm font-medium">
+            {label}
+            <Input type="number" value={value} onChange={(e) => set(e.target.value)} placeholder={placeholder} />
+        </label>
+    );
+
     return (
-        <div className="border-b border-border">
-            <button
-                onClick={() => setOpen((p) => !p)}
-                className="flex w-full items-center justify-between px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:bg-accent/50"
-            >
-                <span>Weaving Specs</span>
-                <ChevronDown className={`h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`} />
-            </button>
-            {open && (
-                <div className="space-y-2 px-3 pb-3">
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">DF Width (mm)</p>
-                        <Input
-                            type="number"
-                            value={dfWidth}
-                            onChange={(e) => setDfWidth(e.target.value)}
-                            className="h-7 text-xs"
-                            placeholder="e.g. 150"
-                        />
-                    </div>
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">GF Width (mm)</p>
-                        <Input
-                            type="number"
-                            value={gfWidth}
-                            onChange={(e) => setGfWidth(e.target.value)}
-                            className="h-7 text-xs"
-                            placeholder="e.g. 145"
-                        />
-                    </div>
-                    <div>
-                        <p className="mb-1 text-[10px] text-muted-foreground">Standard Total Ends</p>
-                        <Input
-                            type="number"
-                            value={totalEnds}
-                            onChange={(e) => setTotalEnds(e.target.value)}
-                            className="h-7 text-xs"
-                            placeholder="e.g. 500"
-                        />
-                    </div>
-                    {error && <p className="text-[10px] text-destructive">{error}</p>}
-                    <Button
-                        size="sm"
-                        className="h-6 w-full text-xs"
-                        onClick={handleSave}
-                        disabled={saving}
-                    >
-                        {saving ? (
-                            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                        ) : saved ? (
-                            <Check className="mr-1 h-3 w-3" />
-                        ) : (
-                            <Save className="mr-1 h-3 w-3" />
-                        )}
-                        {saved ? 'Saved' : 'Save Specs'}
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent className="sm:max-w-sm">
+                <DialogHeader>
+                    <DialogTitle>Weaving specs</DialogTitle>
+                    <DialogDescription>Fabric widths and the standard number of ends for this order.</DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-3">
+                    {specField('DF width (mm)', dfWidth, setDfWidth, 'e.g. 150')}
+                    {specField('GF width (mm)', gfWidth, setGfWidth, 'e.g. 145')}
+                    {specField('Standard total ends', totalEnds, setTotalEnds, 'e.g. 500')}
+                </div>
+                {error && <p className="text-sm text-destructive">{error}</p>}
+                <div className="flex justify-end gap-2">
+                    <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+                    <Button onClick={handleSave} disabled={saving}>
+                        {saving ? <Loader2 className="animate-spin" /> : <Save />}
+                        Save specs
                     </Button>
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+// ── Batch panel (batch list + legend) ─────────────────────────────────────────
+
+interface BatchStat {
+    batch: string;
+    material: string | null;
+    net_weight: number;
+    count: number;       // quota
+    assigned: number;    // positions currently assigned (incl. unsaved)
+    inSelection: number; // of those, how many are in the current selection
+    finished: number;
+    loaded: number;
+    colorHex: string;
+}
+
+type StatusFilter = 'all' | 'short' | 'over' | 'early';
+
+const STATUS_FILTERS: { value: StatusFilter; label: string; test: (s: BatchStat) => boolean }[] = [
+    { value: 'all',   label: 'All',        test: () => true },
+    { value: 'short', label: 'Short',      test: (s) => s.assigned < s.count },
+    { value: 'over',  label: 'Over',       test: (s) => s.assigned > s.count },
+    { value: 'early', label: 'Fin. early', test: (s) => s.finished > 0 },
+];
+
+const BATCH_GROUPING = '__batch__';
+const THRESHOLD_KEY = 'creel-fe-threshold';
+const DEFAULT_THRESHOLD = 3;
+
+const pct = (n: number, of: number) => (of > 0 ? (n / of) * 100 : 0);
+
+function FinishedBadge({ n, of }: { n: number; of: number }) {
+    if (n <= 0) return null;
+    return (
+        <span
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400"
+            title={`${n} of ${of} bobbins finished early`}
+        >
+            <span className="size-1.5 rounded-full border border-amber-500" />{n}
+        </span>
+    );
+}
+
+function quotaTone(s: BatchStat) {
+    if (s.assigned > s.count) return { text: 'text-orange-700 dark:text-orange-400', bar: 'bg-orange-600' };
+    if (s.assigned === s.count) return { text: 'text-emerald-700 dark:text-emerald-400', bar: 'bg-emerald-600' };
+    if (s.assigned === 0) return { text: 'text-muted-foreground', bar: 'bg-muted-foreground' };
+    return { text: 'text-amber-700 dark:text-amber-400', bar: 'bg-amber-500' };
+}
+
+/** What a batch would hold if the current selection were assigned to it. */
+function afterAssign(s: BatchStat, selectedCount: number) {
+    const after = s.assigned - s.inSelection + selectedCount;
+    const diff = after - s.count;
+    return `→ ${after}/${s.count} · ${diff > 0 ? `+${diff} over` : diff < 0 ? `needs ${-diff}` : 'full'}`;
+}
+
+function BatchRow({ stat, active, dimmed, assigning, selectedCount, onClick }: {
+    stat: BatchStat; active: boolean; dimmed: boolean; assigning: boolean; selectedCount: number; onClick: () => void;
+}) {
+    const tone = quotaTone(stat);
+    const meta = `${stat.material ?? '—'} · ${stat.net_weight.toFixed(0)} kg`;
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            title={assigning ? `Assign ${selectedCount} bobbin${selectedCount !== 1 ? 's' : ''} to ${stat.batch}` : `Highlight ${stat.batch}`}
+            className={`group flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors ${
+                active ? 'bg-accent ring-1 ring-border' : 'hover:bg-accent'
+            } ${dimmed ? 'opacity-50 hover:opacity-100' : ''} ${assigning ? 'hover:ring-2 hover:ring-primary' : ''}`}
+        >
+            <span className="size-3 shrink-0 rounded-[3px] border border-black/10" style={{ backgroundColor: stat.colorHex }} />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex items-center gap-1.5">
+                    <span className="truncate font-mono text-xs font-medium text-foreground">{stat.batch}</span>
+                    <FinishedBadge n={stat.finished} of={stat.loaded} />
+                </span>
+                <span className="truncate text-[11px] text-muted-foreground">
+                    {assigning ? (
+                        <>
+                            <span className="group-hover:hidden">{meta}</span>
+                            <span className="hidden font-medium text-foreground group-hover:inline">{afterAssign(stat, selectedCount)}</span>
+                        </>
+                    ) : meta}
+                </span>
+            </span>
+            <span className="flex w-[72px] shrink-0 flex-col items-end gap-1">
+                <span className={`flex items-center gap-0.5 font-mono text-[11px] font-medium ${tone.text}`}>
+                    {stat.assigned === stat.count && <Check className="size-3" />}
+                    {stat.assigned}/{stat.count}
+                </span>
+                <span className="h-[3px] w-full overflow-hidden rounded-full bg-muted">
+                    <span className={`block h-full ${tone.bar}`} style={{ width: `${Math.min(100, pct(stat.assigned, stat.count))}%` }} />
+                </span>
+            </span>
+        </button>
+    );
+}
+
+function GroupBlock({ group, stats, color, open, active, dimmed, threshold, assigning, selectedCount, onToggleOpen, onSelect, onAssign }: {
+    group: BatchGroup; stats: BatchStat[]; color: string | undefined; open: boolean; active: boolean; dimmed: boolean;
+    threshold: number; assigning: boolean; selectedCount: number;
+    onToggleOpen: () => void; onSelect: () => void; onAssign: (batch: string) => void;
+}) {
+    const ratio = pct(group.finished, group.loaded);
+    const flagged = group.loaded > 0 && ratio > threshold;
+    const blank = group.value === BLANK_GROUP;
+    return (
+        <div className={`rounded-lg ${open ? 'border border-border bg-background' : ''} ${dimmed ? 'opacity-50 hover:opacity-100' : ''}`}>
+            <div className={`flex items-center rounded-lg ${active ? 'bg-accent ring-1 ring-border' : ''}`}>
+                <button
+                    type="button"
+                    onClick={onToggleOpen}
+                    aria-expanded={open}
+                    aria-label={`${open ? 'Collapse' : 'Expand'} ${group.value}`}
+                    className="flex h-9 w-7 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
+                >
+                    {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                </button>
+                <button
+                    type="button"
+                    onClick={onSelect}
+                    title={`Highlight ${group.value} in 3D`}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 pr-2 text-left hover:bg-accent"
+                >
+                    <span className="size-3 shrink-0 rounded-[3px] border border-black/10" style={{ backgroundColor: color }} />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className={`truncate font-mono text-xs font-semibold ${blank ? 'text-muted-foreground' : 'text-foreground'}`}>{group.value}</span>
+                        <span className="text-[11px] text-muted-foreground">
+                            {group.batches.length} batch{group.batches.length === 1 ? '' : 'es'} · {group.loaded} bobbins
+                        </span>
+                    </span>
+                    <span className="flex w-[92px] shrink-0 flex-col items-end gap-1">
+                        <span className={`font-mono text-[11px] font-medium ${flagged ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}>
+                            {group.loaded > 0 ? `${group.finished}/${group.loaded} · ${ratio.toFixed(1)}%` : '—'}
+                        </span>
+                        <span className="h-[3px] w-full overflow-hidden rounded-full bg-muted" title={`Bar is full at twice the ${threshold}% threshold`}>
+                            <span className={`block h-full ${flagged ? 'bg-amber-500' : 'bg-muted-foreground/60'}`} style={{ width: `${Math.min(100, threshold > 0 ? (ratio / (threshold * 2)) * 100 : 100)}%` }} />
+                        </span>
+                    </span>
+                </button>
+            </div>
+            {open && (
+                <div className="flex flex-col gap-px pb-2 pl-7 pr-2">
+                    {stats.map((s) => {
+                        const tone = quotaTone(s);
+                        const content = (
+                            <>
+                                <span className="truncate font-mono text-[11px] text-foreground">{s.batch}</span>
+                                <span className="flex-1" />
+                                {s.finished > 0 && <span className="text-[11px] text-amber-700 dark:text-amber-400">{s.finished} early</span>}
+                                <span className={`w-12 text-right font-mono text-[11px] ${tone.text}`}>{s.assigned}/{s.count}</span>
+                            </>
+                        );
+                        return assigning ? (
+                            <button
+                                key={s.batch}
+                                type="button"
+                                onClick={() => onAssign(s.batch)}
+                                title={`Assign ${selectedCount} bobbin${selectedCount !== 1 ? 's' : ''} to ${s.batch} (${afterAssign(s, selectedCount)})`}
+                                className="flex items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-accent hover:ring-2 hover:ring-primary"
+                            >
+                                {content}
+                            </button>
+                        ) : (
+                            <div key={s.batch} className="flex items-center gap-2 px-1.5 py-1">{content}</div>
+                        );
+                    })}
+                    {stats.length === 0 && <p className="px-1.5 py-1 text-[11px] text-muted-foreground">No batches match the filter.</p>}
                 </div>
             )}
         </div>
     );
 }
 
+function BatchPanel({
+    stats, fields, groupBy, groups, colors, highlighted, selectedGroup, selectedCount, unloaded, searchRef,
+    onGroupBy, onSelectBatch, onSelectGroup, onClearHighlight, onAssign,
+}: {
+    stats: BatchStat[];
+    fields: string[];
+    groupBy: string | null;
+    groups: BatchGroup[];
+    colors: Map<string, string>;
+    highlighted: Set<string> | null;
+    selectedGroup: string | null;
+    selectedCount: number;
+    unloaded: number;
+    searchRef: RefObject<HTMLInputElement | null>;
+    onGroupBy: (field: string | null) => void;
+    onSelectBatch: (batch: string) => void;
+    onSelectGroup: (value: string) => void;
+    onClearHighlight: () => void;
+    onAssign: (batch: string) => void;
+}) {
+    const [search, setSearch]         = useState('');
+    const [filter, setFilter]         = useState<StatusFilter>('all');
+    const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+    const [threshold, setThreshold]   = useState(() => loadFromLocalStorage<number>(THRESHOLD_KEY, DEFAULT_THRESHOLD));
+    const [thresholdText, setThresholdText] = useState(String(threshold));
+
+    const assigning = selectedCount > 0;
+    const q = search.trim().toLowerCase();
+    const filterTest = STATUS_FILTERS.find((f) => f.value === filter)!.test;
+    const visible = stats.filter((s) => filterTest(s) && (!q || s.batch.toLowerCase().includes(q) || (s.material ?? '').toLowerCase().includes(q)));
+    const visibleSet = new Set(visible.map((s) => s.batch));
+    const byBatch = new Map(stats.map((s) => [s.batch, s]));
+
+    const totalFinished = stats.reduce((n, s) => n + s.finished, 0);
+    const totalLoaded   = stats.reduce((n, s) => n + s.loaded, 0);
+
+    const changeThreshold = (text: string) => {
+        setThresholdText(text);
+        const n = parseFloat(text);
+        if (!isNaN(n) && n >= 0 && n <= 100) {
+            setThreshold(n);
+            saveToLocalStorage(THRESHOLD_KEY, n);
+        }
+    };
+
+    const toggleOpen = (value: string) =>
+        setOpenGroups((prev) => {
+            const next = new Set(prev);
+            if (next.has(value)) next.delete(value);
+            else next.add(value);
+            return next;
+        });
+
+    return (
+        <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-sidebar">
+            <div className="flex flex-col gap-2.5 px-4 pb-3 pt-3.5">
+                <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold">{groupBy ?? 'Batches'}</h2>
+                    <span className="rounded-full bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">{groupBy ? groups.length : stats.length}</span>
+                    <span className="flex-1" />
+                    {fields.length > 0 && (
+                        <Select value={groupBy ?? BATCH_GROUPING} onValueChange={(v) => onGroupBy(v === BATCH_GROUPING ? null : v)}>
+                            <SelectTrigger className="h-7 w-auto gap-1.5 bg-background text-xs" aria-label="Group batches by">
+                                <span className="text-muted-foreground">Group</span><SelectValue />
+                            </SelectTrigger>
+                            <SelectContent align="end">
+                                <SelectItem value={BATCH_GROUPING} className="text-xs">Batch</SelectItem>
+                                {fields.map((f) => <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
+                    )}
+                </div>
+                <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                        ref={searchRef}
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search batch, material…"
+                        aria-label="Search batches"
+                        className="h-8 bg-background pl-8 text-xs"
+                    />
+                </div>
+                <div className="flex flex-wrap gap-1" role="group" aria-label="Filter batches">
+                    {STATUS_FILTERS.map((f) => {
+                        const on = filter === f.value;
+                        return (
+                            <button
+                                key={f.value}
+                                type="button"
+                                aria-pressed={on}
+                                onClick={() => setFilter(f.value)}
+                                className={`flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
+                                    on ? 'bg-primary text-primary-foreground' : 'border border-border text-foreground hover:bg-accent'
+                                }`}
+                            >
+                                {f.label}
+                                <span className={`text-[11px] ${on ? 'opacity-70' : 'text-muted-foreground'}`}>{stats.filter(f.test).length}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+
+            {assigning && (
+                <div className="flex items-center gap-2.5 border-y border-yellow-400/40 bg-yellow-400/15 px-4 py-2.5">
+                    <MousePointerClick className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                    <div className="min-w-0">
+                        <p className="text-xs font-semibold">Pick a batch for {selectedCount} bobbin{selectedCount !== 1 ? 's' : ''}</p>
+                        <p className="text-[11px] text-muted-foreground">Click a batch below · Esc cancels</p>
+                    </div>
+                </div>
+            )}
+
+            <div className="flex items-center border-y border-border px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span>{groupBy ?? 'Batch'}</span>
+                <span className="flex-1" />
+                <span>{groupBy ? 'Finished early' : 'Loaded / quota'}</span>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+                {groupBy ? (
+                    <>
+                        <div className="flex items-center gap-2 px-2 pb-1 pt-2 text-xs">
+                            <span className="font-semibold">All {groupBy}</span>
+                            <span className="flex-1" />
+                            <span className={`font-mono text-[11px] font-medium ${pct(totalFinished, totalLoaded) > threshold ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}>
+                                {totalFinished} / {totalLoaded} · {pct(totalFinished, totalLoaded).toFixed(1)}%
+                            </span>
+                        </div>
+                        <label className="flex items-center gap-2 px-2 pb-2.5 text-xs text-muted-foreground">
+                            <Flag className="size-3.5 text-amber-600" />
+                            Flag above
+                            <span className="relative">
+                                <Input
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    step={0.5}
+                                    value={thresholdText}
+                                    onChange={(e) => changeThreshold(e.target.value)}
+                                    aria-label="Finished-early threshold, percent"
+                                    className="h-7 w-[72px] bg-background pr-6 font-mono text-xs"
+                                />
+                                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2">%</span>
+                            </span>
+                            <span className="ml-auto text-[11px]">Saved in this browser</span>
+                        </label>
+                        <div className="flex flex-col gap-1">
+                            {groups
+                                .filter((g) => g.batches.some((b) => visibleSet.has(b)) || (!q && filter === 'all'))
+                                .map((g) => (
+                                    <GroupBlock
+                                        key={g.value}
+                                        group={g}
+                                        stats={g.batches.filter((b) => visibleSet.has(b)).map((b) => byBatch.get(b)!)}
+                                        color={colors.get(g.batches[0])}
+                                        open={openGroups.has(g.value)}
+                                        active={selectedGroup === g.value}
+                                        dimmed={selectedGroup !== null && selectedGroup !== g.value}
+                                        threshold={threshold}
+                                        assigning={assigning}
+                                        selectedCount={selectedCount}
+                                        onToggleOpen={() => toggleOpen(g.value)}
+                                        onSelect={() => onSelectGroup(g.value)}
+                                        onAssign={onAssign}
+                                    />
+                                ))}
+                        </div>
+                    </>
+                ) : (
+                    <div className="flex flex-col gap-px">
+                        {visible.map((s) => (
+                            <BatchRow
+                                key={s.batch}
+                                stat={s}
+                                active={highlighted?.has(s.batch) ?? false}
+                                dimmed={!assigning && highlighted !== null && !highlighted.has(s.batch)}
+                                assigning={assigning}
+                                selectedCount={selectedCount}
+                                onClick={() => (assigning ? onAssign(s.batch) : onSelectBatch(s.batch))}
+                            />
+                        ))}
+                        {visible.length === 0 && (
+                            <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+                                {stats.length === 0 ? 'No batches in this record.' : 'No batches match.'}
+                            </p>
+                        )}
+                    </div>
+                )}
+            </div>
+
+            <div className="flex items-center gap-2 border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
+                <span className="size-3 shrink-0 rounded-[3px] border border-border bg-slate-200" />
+                {unloaded} position{unloaded !== 1 ? 's' : ''} unloaded
+                <span className="flex-1" />
+                {highlighted && (
+                    <button type="button" onClick={onClearHighlight} className="font-medium text-foreground underline-offset-2 hover:underline">
+                        Clear highlight
+                    </button>
+                )}
+            </div>
+        </aside>
+    );
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
-const ALL_SIDES: SideName[] = ['AI', 'AO', 'BI', 'BO'];
-
-function posKey(p: BatchPosition) {
-    return `${p.side}:${p.column}:${p.row}`;
+function Kpi({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) {
+    return (
+        <div className="flex flex-col">
+            <span className="text-[11px] text-muted-foreground">{label}</span>
+            <span className={`text-[13px] font-semibold tabular-nums ${tone ?? 'text-foreground'}`}>{value}</span>
+        </div>
+    );
 }
+
+const overlayCard = 'rounded-lg border border-border bg-background/95 shadow-md backdrop-blur-sm';
 
 export default function CreelViewer({ record, finishedPositions }: Props) {
     const [rawBatches, setRawBatches]           = useState<RawBatch[]>(record.raw_batches ?? []);
@@ -886,9 +1119,15 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
     const [pendingBatches, setPendingBatches]   = useState<AssignedBatch[] | null>(null);
     const [selectedPositions, setSelectedPositions] = useState<Set<string>>(new Set());
     const [visibleSides, setVisibleSides]       = useState<SideName[]>([...ALL_SIDES]);
+    const [selectMode, setSelectMode]           = useState(false);
     const [rawEditOpen, setRawEditOpen]         = useState(false);
+    const [specsOpen, setSpecsOpen]             = useState(false);
     const [saving, setSaving]                   = useState(false);
     const [saveError, setSaveError]             = useState<string | null>(null);
+    const [groupByRaw, setGroupBy]              = useState<string | null>(null);
+    const [selectedBatch, setSelectedBatch]     = useState<string | null>(null);
+    const [selectedGroup, setSelectedGroup]     = useState<string | null>(null);
+    const searchRef = useRef<HTMLInputElement>(null);
 
     const displayBatches = pendingBatches ?? assignedBatches;
 
@@ -910,22 +1149,72 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
         };
     }), [rawBatches, displayBatches]);
 
-    // Per-batch counters
-    const batchStats = rawBatches.map((rb, i) => {
-        const assigned = (displayBatches.find((b) => b.batch === rb.batch)?.positions ?? []).length;
-        return {
-            ...rb,
-            assigned,
-            remaining: rb.count - assigned,
-            colorHex:  PALETTE_HEX[i % PALETTE_HEX.length],
+    // ── Legend state: grouping, colours, highlight (drives both the panel and the 3D view)
+    const fields  = useMemo(() => [...new Set(batchItems.flatMap((b) => Object.keys(b.custom)))], [batchItems]);
+    const groupBy = groupByRaw && fields.includes(groupByRaw) ? groupByRaw : null; // field may have been removed
+    const counts  = useMemo(() => countBobbins(batchItems, finishedPositions), [batchItems, finishedPositions]);
+    const groups  = useMemo(() => (groupBy ? groupBatches(batchItems, groupBy, counts) : []), [batchItems, groupBy, counts]);
+
+    // Bobbin colours: per batch, or one colour per group when grouping by a field.
+    const colors = useMemo(() => {
+        const m = new Map<string, string>();
+        if (groupBy) groups.forEach((g, gi) => g.batches.forEach((b) => m.set(b, PALETTE_HEX[gi % PALETTE_HEX.length])));
+        else batchItems.forEach((b, i) => m.set(b.batch, PALETTE_HEX[i % PALETTE_HEX.length]));
+        return m;
+    }, [batchItems, groupBy, groups]);
+
+    // Batches to make glow: one clicked batch (batch mode) or every batch in the clicked group.
+    const highlighted = useMemo<Set<string> | null>(() => {
+        if (groupBy) {
+            const g = groups.find((x) => x.value === selectedGroup);
+            return g ? new Set(g.batches) : null;
+        }
+        return selectedBatch ? new Set([selectedBatch]) : null;
+    }, [groupBy, groups, selectedGroup, selectedBatch]);
+
+    const handleGroupBy = (field: string | null) => {
+        setSelectedBatch(null);
+        setSelectedGroup(null);
+        setGroupBy(field);
+    };
+    const clearHighlight = () => { setSelectedBatch(null); setSelectedGroup(null); };
+
+    const stats = useMemo<BatchStat[]>(() => batchItems.map((b) => ({
+        batch:       b.batch,
+        material:    b.material,
+        net_weight:  b.net_weight,
+        count:       b.count,
+        assigned:    b.positions.length,
+        inSelection: b.positions.filter((p) => selectedPositions.has(posKey(p))).length,
+        finished:    counts.get(b.batch)?.finished ?? 0,
+        loaded:      counts.get(b.batch)?.loaded ?? 0,
+        colorHex:    colors.get(b.batch) ?? PALETTE_HEX[0],
+    })), [batchItems, counts, colors, selectedPositions]);
+
+    const occupied = useMemo(() => new Set(displayBatches.flatMap((b) => b.positions.map(posKey))).size, [displayBatches]);
+    const totalFinished = stats.reduce((n, s) => n + s.finished, 0);
+    const totalLoaded   = stats.reduce((n, s) => n + s.loaded, 0);
+
+    // Positions whose owning batch differs from what is saved.
+    const changedCount = useMemo(() => {
+        if (!pendingBatches) return 0;
+        const owners = (bs: AssignedBatch[]) => {
+            const m = new Map<string, string>();
+            bs.forEach((b) => b.positions.forEach((p) => { const k = posKey(p); if (!m.has(k)) m.set(k, b.batch); }));
+            return m;
         };
-    });
+        const a = owners(assignedBatches);
+        const b = owners(pendingBatches);
+        let n = 0;
+        new Set([...a.keys(), ...b.keys()]).forEach((k) => { if (a.get(k) !== b.get(k)) n++; });
+        return n;
+    }, [assignedBatches, pendingBatches]);
 
     const handleRangeSelect = useCallback(
         (positions: BatchPosition[]) => {
             setSelectedPositions((prev) => {
                 const next = new Set(prev);
-                positions.forEach((p) => next.add(`${p.side}:${p.column}:${p.row}`));
+                positions.forEach((p) => next.add(posKey(p)));
                 return next;
             });
         },
@@ -968,6 +1257,15 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
         [selectedPositions, assignedBatches],
     );
 
+    // Esc clears the selection (open dialogs handle Esc themselves).
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !rawEditOpen && !specsOpen) setSelectedPositions(new Set());
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [rawEditOpen, specsOpen]);
+
     const handleSavePositions = async () => {
         if (!pendingBatches) return;
         setSaving(true);
@@ -997,236 +1295,154 @@ export default function CreelViewer({ record, finishedPositions }: Props) {
         }
     };
 
-    const toggleSide = (side: SideName) => {
+    // "All" shows every side; picking one side from "All" isolates it, after that sides toggle.
+    const allSides = visibleSides.length === ALL_SIDES.length;
+    const pickSide = (side: SideName | 'all') => {
+        if (side === 'all') return setVisibleSides([...ALL_SIDES]);
         setVisibleSides((prev) =>
-            prev.includes(side)
-                ? prev.length > 1 ? prev.filter((s) => s !== side) : prev
+            prev.length === ALL_SIDES.length ? [side]
+                : prev.includes(side) ? (prev.length > 1 ? prev.filter((s) => s !== side) : prev)
                 : [...prev, side],
         );
     };
 
-    const finishedCount = finishedPositions.length;
+    // The viewer opens in its own tab; fall back to the list when the tab can't close itself.
+    const closeViewer = () => {
+        if (window.opener) window.close();
+        else window.location.href = '/creel-visualization';
+    };
+
     const isDirty = pendingBatches !== null;
+    const meta = [record.date_string, record.operator, record.metadata?.file_name].filter(Boolean).join(' · ');
 
     return (
         <div className="flex h-screen flex-col overflow-hidden bg-background">
             <Head title={`Creel — ${record.order_number}`} />
 
-            {/* ── Header ── */}
-            <div className="flex shrink-0 items-center gap-3 border-b border-border bg-background px-4 py-2.5">
-                <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold leading-tight text-foreground">
-                        {record.order_number}
-                        {record.machine && <span className="ml-2 text-xs font-normal text-muted-foreground">· {record.machine}</span>}
-                        {record.date_string && <span className="ml-2 text-xs font-normal text-muted-foreground">{record.date_string}</span>}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                        {rawBatches.length} batches
-                        {record.metadata?.total_weight != null && ` · ${record.metadata.total_weight.toFixed(1)} kg`}
-                        {finishedCount > 0 && (
-                            <span className="ml-2 font-medium text-amber-500">{finishedCount} finished-earlier</span>
-                        )}
-                    </p>
+            {/* ── Top bar ── */}
+            <header className="flex h-14 shrink-0 items-center gap-4 border-b border-border px-4">
+                <Button variant="outline" size="icon" className="size-8" onClick={closeViewer} aria-label="Close viewer" title="Close viewer">
+                    <ArrowLeft />
+                </Button>
+                <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                        <h1 className="font-mono text-[15px] font-semibold">{record.order_number}</h1>
+                        {record.machine && <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium">{record.machine}</span>}
+                    </div>
+                    {meta && <p className="truncate text-xs text-muted-foreground">{meta}</p>}
                 </div>
-
-                {/* Side filter chips */}
-                <div className="flex items-center gap-1">
-                    <span className="text-xs text-muted-foreground">Show:</span>
-                    {ALL_SIDES.map((side) => (
-                        <button
-                            key={side}
-                            onClick={() => toggleSide(side)}
-                            className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
-                                visibleSides.includes(side)
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                            }`}
-                        >
-                            {side}
-                        </button>
-                    ))}
-                    {visibleSides.length < ALL_SIDES.length && (
-                        <button
-                            onClick={() => setVisibleSides([...ALL_SIDES])}
-                            className="rounded px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                        >
-                            All
-                        </button>
-                    )}
+                <span className="h-7 w-px bg-border" />
+                <div className="flex items-center gap-5">
+                    <Kpi label="Batches" value={rawBatches.length} />
+                    <Kpi label="Loaded" value={`${occupied.toLocaleString()} / ${TOTAL_POSITIONS.toLocaleString()}`} />
+                    {record.metadata?.total_weight != null && <Kpi label="Net weight" value={`${Math.round(record.metadata.total_weight).toLocaleString()} kg`} />}
+                    <Kpi
+                        label="Finished early"
+                        value={finishedPositions.length > 0 ? `${totalFinished} · ${pct(totalFinished, totalLoaded).toFixed(1)}%` : 'No data'}
+                        tone={finishedPositions.length > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}
+                    />
                 </div>
-
-                {/* Actions */}
-                <div className="flex items-center gap-2">
-                    {finishedCount === 0 && (
-                        <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                            <AlertTriangle className="size-3" />
-                            No finish-earlier data
-                        </p>
-                    )}
-                    <Button variant="outline" size="sm" onClick={() => setRawEditOpen(true)}>
-                        Raw Data
-                    </Button>
-                    {isDirty && (
-                        <>
-                            <Button
-                                size="sm"
-                                onClick={handleSavePositions}
-                                disabled={saving}
-                                className="gap-1.5"
-                            >
-                                {saving
-                                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    : <Save className="h-3.5 w-3.5" />}
-                                Save
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setPendingBatches(null)}
-                                disabled={saving}
-                            >
-                                Discard
-                            </Button>
-                        </>
-                    )}
-                    <button
-                        onClick={() => window.close()}
-                        className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                        title="Close"
-                    >
-                        <X className="size-4" />
-                    </button>
-                </div>
-            </div>
+                <span className="flex-1" />
+                <Button variant="outline" size="sm" onClick={() => setSpecsOpen(true)}><SlidersHorizontal />Specs</Button>
+                <Button variant="outline" size="sm" onClick={() => setRawEditOpen(true)}><Table2 />Raw data</Button>
+                {isDirty && (
+                    <>
+                        <span className="h-7 w-px bg-border" />
+                        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <span className="size-1.5 rounded-full bg-amber-500" />
+                            {changedCount > 0 ? `${changedCount} bobbin${changedCount !== 1 ? 's' : ''} changed` : 'Unsaved changes'}
+                        </span>
+                        <Button variant="ghost" size="sm" onClick={() => setPendingBatches(null)} disabled={saving}>Discard</Button>
+                        <Button size="sm" onClick={handleSavePositions} disabled={saving}>
+                            {saving ? <Loader2 className="animate-spin" /> : <Save />}
+                            Save
+                        </Button>
+                    </>
+                )}
+            </header>
 
             {/* ── Body ── */}
             <div className="flex min-h-0 flex-1">
-                {/* Left panel — batch list */}
-                <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-background">
-                    {/* Count select form — start position + total bobbins */}
-                    <CountSelectForm onSelect={handleRangeSelect} />
+                <BatchPanel
+                    stats={stats}
+                    fields={fields}
+                    groupBy={groupBy}
+                    groups={groups}
+                    colors={colors}
+                    highlighted={highlighted}
+                    selectedGroup={selectedGroup}
+                    selectedCount={selectedPositions.size}
+                    unloaded={TOTAL_POSITIONS - occupied}
+                    searchRef={searchRef}
+                    onGroupBy={handleGroupBy}
+                    onSelectBatch={(b) => setSelectedBatch((prev) => (prev === b ? null : b))}
+                    onSelectGroup={(v) => setSelectedGroup((prev) => (prev === v ? null : v))}
+                    onClearHighlight={clearHighlight}
+                    onAssign={handleAssignSelected}
+                />
 
-                    {/* Range select form */}
-                    <RangeSelectForm onSelect={handleRangeSelect} />
-
-                    {/* Zigzag select form */}
-                    <ZigzagSelectForm onSelect={handleRangeSelect} />
-
-                    {/* Weaving specs */}
-                    <SpecsForm
-                        recordId={record.id}
-                        initialDfWidth={record.metadata?.df_width ?? null}
-                        initialGfWidth={record.metadata?.gf_width ?? null}
-                        initialTotalEnds={record.metadata?.standard_total_ends ?? null}
-                    />
-
-                    {/* Selection bar */}
-                    {selectedPositions.size > 0 && (
-                        <div className="border-b border-border p-3">
-                            <p className="mb-2 text-xs font-semibold text-foreground">
-                                {selectedPositions.size} bobbin{selectedPositions.size !== 1 ? 's' : ''} selected
-                            </p>
-                            <div className="flex gap-1.5">
-                                <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-6 px-2 text-xs text-destructive hover:bg-destructive/10"
-                                    onClick={() => handleAssignSelected(null)}
-                                >
-                                    Unload
-                                </Button>
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-6 px-2 text-xs"
-                                    onClick={() => setSelectedPositions(new Set())}
-                                >
-                                    Clear
-                                </Button>
-                            </div>
-                            <p className="mt-1.5 text-[11px] text-muted-foreground">
-                                Click a batch below to assign
-                            </p>
-                        </div>
-                    )}
-
-                    {/* Batch list with counters */}
-                    <div className="min-h-0 flex-1 overflow-y-auto">
-                        <p className="px-3 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                            Batches
-                        </p>
-                        {batchStats.map((stat) => {
-                            const done    = stat.remaining <= 0;
-                            const over    = stat.remaining < 0;
-                            const partial = stat.assigned > 0 && !done;
-                            return (
-                                <button
-                                    key={stat.batch}
-                                    onClick={() =>
-                                        selectedPositions.size > 0
-                                            ? handleAssignSelected(stat.batch)
-                                            : undefined
-                                    }
-                                    className={`flex w-full items-center gap-2 px-3 py-2 text-left transition-colors ${
-                                        selectedPositions.size > 0
-                                            ? 'cursor-pointer hover:bg-accent'
-                                            : 'cursor-default'
-                                    }`}
-                                    title={
-                                        selectedPositions.size > 0
-                                            ? `Assign ${selectedPositions.size} bobbin${selectedPositions.size !== 1 ? 's' : ''} to ${stat.batch}`
-                                            : stat.batch
-                                    }
-                                >
-                                    <span
-                                        className="h-3 w-3 shrink-0 rounded-sm border border-black/10"
-                                        style={{ backgroundColor: stat.colorHex }}
-                                    />
-                                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                                        {stat.batch}
-                                    </span>
-                                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                        over    ? 'bg-destructive/15 text-destructive' :
-                                        done    ? 'bg-green-500/15 text-green-700 dark:text-green-400' :
-                                        partial ? 'bg-yellow-500/15 text-yellow-700 dark:text-yellow-400' :
-                                                  'bg-muted text-muted-foreground'
-                                    }`}>
-                                        {done && !over
-                                            ? <Check className="inline h-3 w-3" />
-                                            : over
-                                              ? `+${Math.abs(stat.remaining)}`
-                                              : `−${stat.remaining}`}
-                                    </span>
-                                    <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-                                        {stat.assigned}/{stat.count}
-                                    </span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </aside>
-
-                {/* 3D Viewer */}
                 <div className="relative min-w-0 flex-1">
                     <Creel3DViewer
                         batches={batchItems}
+                        colors={colors}
+                        highlighted={highlighted}
                         finishedPositions={finishedPositions}
                         visibleSides={visibleSides}
                         selectedPositions={selectedPositions}
-                        onPositionToggle={handlePositionToggle}
+                        onPositionToggle={selectMode ? handlePositionToggle : undefined}
                     />
+
+                    <div className={`absolute left-3 top-3 z-10 flex items-center gap-2 py-1 pl-2.5 pr-1 ${overlayCard}`}>
+                        <span className="text-xs text-muted-foreground">Sides</span>
+                        <Segmented<SideName | 'all'>
+                            label="Visible sides"
+                            items={[{ value: 'all', label: 'All' }, ...ALL_SIDES.map((s) => ({ value: s, label: <span className="font-mono">{s}</span> }))]}
+                            active={(v) => (v === 'all' ? allSides : !allSides && visibleSides.includes(v))}
+                            onPick={pickSide}
+                        />
+                    </div>
+
+                    <div className={`absolute left-1/2 top-3 z-10 -translate-x-1/2 p-1 ${overlayCard}`}>
+                        <Segmented
+                            label="Interaction mode"
+                            size="md"
+                            items={[
+                                { value: 'inspect', label: <><Rotate3d className="size-3.5" />Inspect</>, title: 'Rotate and hover without selecting' },
+                                { value: 'select',  label: <><SquareDashedMousePointer className="size-3.5" />Select</>, title: 'Click bobbins to select them for assigning' },
+                            ]}
+                            active={(m) => (m === 'select') === selectMode}
+                            onPick={(m) => setSelectMode(m === 'select')}
+                        />
+                    </div>
+
+                    {selectMode && (
+                        <SelectionToolbar
+                            selectedCount={selectedPositions.size}
+                            onAdd={handleRangeSelect}
+                            onClear={() => setSelectedPositions(new Set())}
+                            onUnload={() => handleAssignSelected(null)}
+                            onAssign={() => searchRef.current?.focus()}
+                        />
+                    )}
+
+                    {saveError && (
+                        <div className="absolute left-1/2 top-16 z-20 flex -translate-x-1/2 items-center gap-2 rounded-md border border-destructive/30 bg-background px-3 py-2 text-xs text-destructive shadow-md">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            {saveError}
+                        </div>
+                    )}
                 </div>
             </div>
 
-            {/* Save error */}
-            {saveError && (
-                <div className="absolute bottom-14 left-3 z-50 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                    {saveError}
-                </div>
-            )}
+            <SpecsDialog
+                open={specsOpen}
+                onOpenChange={setSpecsOpen}
+                recordId={record.id}
+                initialDfWidth={record.metadata?.df_width ?? null}
+                initialGfWidth={record.metadata?.gf_width ?? null}
+                initialTotalEnds={record.metadata?.standard_total_ends ?? null}
+            />
 
-            {/* Raw data edit dialog */}
             {rawEditOpen && (
                 <RawDataDialog
                     recordId={record.id}
