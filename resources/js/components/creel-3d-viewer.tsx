@@ -780,11 +780,18 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
 
 const BATCH_GROUPING = '__batch__';
 
-function FinishedBadge({ n, long = false }: { n: number; long?: boolean }) {
+// Finished-early ratio = finished-early bobbins / loaded bobbins.
+const earlyRatio = (finished: number, loaded: number) =>
+    loaded > 0 ? `${((finished / loaded) * 100).toFixed(1)}%` : '—';
+
+function FinishedBadge({ n, of }: { n: number; of: number }) {
     if (n <= 0) return null;
     return (
-        <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400" title={`${n} finished earlier`}>
-            ⚑ {n}{long ? ' finished early' : ''}
+        <span
+            className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400"
+            title={`${n} of ${of} bobbins finished earlier`}
+        >
+            ⚑ {n} · {earlyRatio(n, of)}
         </span>
     );
 }
@@ -807,6 +814,7 @@ function Legend({ batches, fields, groupBy, groups, colors, counts, highlighted,
         active ? 'bg-accent ring-1 ring-border' : highlighted ? 'opacity-40 hover:opacity-70' : 'hover:bg-accent'
     }`;
     const totalFinished = [...counts.values()].reduce((s, c) => s + c.finished, 0);
+    const totalLoaded   = [...counts.values()].reduce((s, c) => s + c.loaded, 0);
 
     return (
         <div className="absolute right-3 top-3 max-h-[580px] w-60 overflow-y-auto rounded-lg border border-border bg-background/95 p-3 shadow-md backdrop-blur-sm" onPointerDown={(e) => e.stopPropagation()}>
@@ -831,10 +839,15 @@ function Legend({ batches, fields, groupBy, groups, colors, counts, highlighted,
                             {fields.map((f) => <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>)}
                         </SelectContent>
                     </Select>
-                    <span className="text-[10px] text-muted-foreground">
-                        Finished early: <span className="font-semibold text-amber-600 dark:text-amber-400">{totalFinished}</span>
-                    </span>
                 </div>
+            )}
+            {totalLoaded > 0 && (
+                <p className="mb-2 text-[10px] text-muted-foreground">
+                    Finished early:{' '}
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">
+                        {totalFinished} / {totalLoaded} bobbins ({earlyRatio(totalFinished, totalLoaded)})
+                    </span>
+                </p>
             )}
             <div className="flex flex-col gap-0.5">
                 {groupBy
@@ -855,7 +868,7 @@ function Legend({ batches, fields, groupBy, groups, colors, counts, highlighted,
                                     {g.batches.length} batch{g.batches.length === 1 ? '' : 'es'} · {g.loaded} bobbins
                                 </span>
                             </span>
-                            <span className="ml-auto self-start"><FinishedBadge n={g.finished} /></span>
+                            <span className="ml-auto self-start"><FinishedBadge n={g.finished} of={g.loaded} /></span>
                         </button>
                     ))
                     : batches.map((b, i) => (
@@ -871,7 +884,7 @@ function Legend({ batches, fields, groupBy, groups, colors, counts, highlighted,
                             />
                             <span className="truncate font-mono text-xs text-foreground">{b.batch}</span>
                             <span className="ml-auto flex shrink-0 items-center gap-1">
-                                <FinishedBadge n={counts.get(b.batch)?.finished ?? 0} />
+                                <FinishedBadge n={counts.get(b.batch)?.finished ?? 0} of={counts.get(b.batch)?.loaded ?? 0} />
                                 <span className="text-xs text-muted-foreground">{b.net_weight.toFixed(0)} kg</span>
                             </span>
                         </button>
