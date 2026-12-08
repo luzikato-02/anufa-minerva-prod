@@ -1,10 +1,10 @@
 import { GizmoHelper, GizmoViewcube, GizmoViewport, OrbitControls, Text } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { type BatchGroup, type BobbinCount, countBobbins, groupBatches } from '@/lib/creel-batch-fields';
-import { Loader2 } from 'lucide-react';
-import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, Minus, Plus, RotateCcw, TriangleAlert } from 'lucide-react';
+import { type ComponentRef, type RefObject, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+
+type Controls = ComponentRef<typeof OrbitControls>;
 
 // ── types ─────────────────────────────────────────────────────────────────────
 
@@ -31,6 +31,7 @@ interface HoverInfo {
     posSide: SideName; posCol: number; posRow: RowName;
     isFinishedEarlier: boolean; finishedMeters?: number;
     custom: Record<string, string>;
+    colorHex: string; loaded: number;
     screenX: number; screenY: number;
 }
 
@@ -67,6 +68,17 @@ const ROW_Y: Record<RowName, number> = {
 // Column → world-space x. Reversed so column 1 is at the right end and the last column at the left.
 const colX = (col: number) => (COLS + 1 - col) * COL_PITCH;
 
+// Camera target (middle of the creel, middle row) and the preset positions it can jump to.
+const CAM_X = (COLS * COL_PITCH) / 2;
+const CAM_Y = ROW_Y['C'];
+type CameraView = 'front' | 'top' | 'iso';
+const DEFAULT_CAMERA: [number, number, number] = [CAM_X, 22, 80];
+const CAMERA_VIEWS: Record<CameraView, [number, number, number]> = {
+    front: [CAM_X, CAM_Y, 95],
+    top:   [CAM_X, 130, 0.01], // a hair off the pole so OrbitControls keeps its up direction
+    iso:   [CAM_X + 55, 45, 75],
+};
+
 // Rack centre z-positions — Rack A at +z, Rack B at -z (right when viewed from +X)
 const RACK_A_Z = +4.5;
 const RACK_B_Z = -4.5;
@@ -102,7 +114,7 @@ const BASE_FLG_ZOFF: Record<SideName, number> = {
     AO: -FLG_OFFSET, AI: +FLG_OFFSET, BI: -FLG_OFFSET, BO: +FLG_OFFSET,
 };
 
-const TOTAL_POSITIONS = COLS * ROWS.length * SIDES.length; // 2200
+export const TOTAL_POSITIONS = COLS * ROWS.length * SIDES.length; // 2200
 
 // Shared geometry instances — created once at module load, never disposed (viewer is persistent).
 // ponytail: shared across all InstancedMesh instances to avoid N identical GPU uploads (one per batch before).
@@ -503,11 +515,12 @@ function BatchBobbins({ batch, displayPositions, colorHex, finishedKeys, isSelec
                 posIdx: id + 1, totalPos: count,
                 posSide: pos.side, posCol: pos.column, posRow: pos.row,
                 isFinishedEarlier: finishedKeys.has(key),
+                colorHex, loaded: batch.positions.length,
                 screenX: sx, screenY: sy,
             });
             onAssignHover?.({ pos: { side: pos.side, column: pos.column, row: pos.row }, currentBatch: batch.batch, screenX: sx, screenY: sy });
         },
-        [batch, positions, count, camera, domElement, onHover, onAssignHover, finishedKeys],
+        [batch, positions, count, camera, domElement, onHover, onAssignHover, finishedKeys, colorHex],
     );
 
     if (maxCount === 0) return null;
@@ -637,7 +650,7 @@ function SceneInvalidator() {
 
 // ── Scene ─────────────────────────────────────────────────────────────────────
 
-function CreelScene({ batches, finishedPositions, onHover, camera, domElement, highlighted, colors, visibleSides, selectedPositions, onAssignHover, onEmptyHover }: {
+function CreelScene({ batches, finishedPositions, onHover, camera, domElement, highlighted, colors, visibleSides, selectedPositions, onAssignHover, onEmptyHover, controlsRef, onUserMove }: {
     batches: BatchItem[]; finishedPositions: FinishedPosition[];
     onHover: (info: HoverInfo | null) => void;
     camera: THREE.Camera; domElement: HTMLCanvasElement;
@@ -647,6 +660,8 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
     selectedPositions: Set<string>;
     onAssignHover?: (info: ClickInfo | null) => void;
     onEmptyHover?: (info: ClickInfo | null) => void;
+    controlsRef: RefObject<Controls | null>;
+    onUserMove: () => void;
 }) {
     // First batch to claim a position wins; later (older carry-over) batches only
     // fill positions not already taken — prevents z-fighting on overlapping data.
@@ -690,20 +705,18 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
 
     const { invalidate } = useThree();
 
-    // Camera target: middle of the creel lengthwise, vertically centred
-    const cx = (COLS * COL_PITCH) / 2;
-    const cy = ROW_Y['C']; // middle row
-
     return (
         <>
             <SceneInvalidator />
             <ambientLight intensity={0.65} />
-            <directionalLight position={[cx, 30, 0]}  intensity={1.0} />
-            <directionalLight position={[cx, 10, 40]} intensity={0.6} />
+            <directionalLight position={[CAM_X, 30, 0]}  intensity={1.0} />
+            <directionalLight position={[CAM_X, 10, 40]} intensity={0.6} />
 
             <OrbitControls
+                ref={controlsRef}
                 makeDefault
-                target={[cx, cy, 0]}
+                target={[CAM_X, CAM_Y, 0]}
+                onStart={onUserMove}
                 enableDamping
                 dampingFactor={0.07}
                 minDistance={0.5}
@@ -752,8 +765,8 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
 
             <SceneLabels />
 
-            {/* View cube — click any face to jump to that orthographic view */}
-            <GizmoHelper alignment="top-left" margin={[80, 80]}>
+            {/* View cube — click any face to jump to that orthographic view. Sits under the camera buttons. */}
+            <GizmoHelper alignment="top-right" margin={[72, 130]}>
                 <GizmoViewcube
                     color="#1e293b"
                     strokeColor="#475569"
@@ -765,7 +778,7 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
             </GizmoHelper>
 
             {/* Cartesian axis indicator */}
-            <GizmoHelper alignment="bottom-left" margin={[80, 80]}>
+            <GizmoHelper alignment="bottom-right" margin={[64, 64]}>
                 <GizmoViewport
                     axisColors={['#ef4444', '#22c55e', '#3b82f6']}
                     labelColor="white"
@@ -776,136 +789,51 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
     );
 }
 
-// ── Legend ────────────────────────────────────────────────────────────────────
+// ── Overlays ──────────────────────────────────────────────────────────────────
 
-const BATCH_GROUPING = '__batch__';
+const overlayCard = 'rounded-lg border border-border bg-background/95 shadow-md backdrop-blur-sm';
 
-// Finished-early ratio = finished-early bobbins / loaded bobbins.
-const earlyRatio = (finished: number, loaded: number) =>
-    loaded > 0 ? `${((finished / loaded) * 100).toFixed(1)}%` : '—';
-
-function FinishedBadge({ n, of }: { n: number; of: number }) {
-    if (n <= 0) return null;
+function CameraControls({ view, onView, onZoom, onReset }: {
+    view: CameraView | null;
+    onView: (v: CameraView) => void;
+    onZoom: (factor: number) => void;
+    onReset: () => void;
+}) {
+    const iconBtn = 'flex size-7 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent';
     return (
-        <span
-            className="shrink-0 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400"
-            title={`${n} of ${of} bobbins finished earlier`}
-        >
-            ⚑ {n} · {earlyRatio(n, of)}
-        </span>
+        <div className={`absolute right-3 top-3 z-10 flex items-center gap-0.5 p-1 ${overlayCard}`} onPointerDown={(e) => e.stopPropagation()}>
+            <div className="flex gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="Camera view">
+                {(['front', 'top', 'iso'] as const).map((v) => (
+                    <button
+                        key={v}
+                        type="button"
+                        onClick={() => onView(v)}
+                        aria-pressed={view === v}
+                        className={`h-6 rounded px-2.5 text-xs font-medium capitalize transition-colors ${
+                            view === v ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                    >
+                        {v}
+                    </button>
+                ))}
+            </div>
+            <button type="button" className={iconBtn} onClick={() => onZoom(1.25)} aria-label="Zoom out" title="Zoom out"><Minus className="size-3.5" /></button>
+            <button type="button" className={iconBtn} onClick={() => onZoom(0.8)} aria-label="Zoom in" title="Zoom in"><Plus className="size-3.5" /></button>
+            <button type="button" className={iconBtn} onClick={onReset} aria-label="Reset view" title="Reset view"><RotateCcw className="size-3.5" /></button>
+        </div>
     );
 }
 
-function Legend({ batches, fields, groupBy, groups, colors, counts, highlighted, selectedGroup, onGroupBy, onSelectBatch, onSelectGroup, onClear }: {
-    batches: BatchItem[];
-    fields: string[];
-    groupBy: string | null;
-    groups: BatchGroup[];
-    colors: Map<string, string>;
-    counts: Map<string, BobbinCount>;
-    highlighted: Set<string> | null;
-    selectedGroup: string | null;
-    onGroupBy: (field: string | null) => void;
-    onSelectBatch: (batchId: string) => void;
-    onSelectGroup: (value: string) => void;
-    onClear: () => void;
-}) {
-    const rowClass = (active: boolean) => `flex w-full items-center gap-2 rounded px-1.5 py-1 text-left transition-colors ${
-        active ? 'bg-accent ring-1 ring-border' : highlighted ? 'opacity-40 hover:opacity-70' : 'hover:bg-accent'
-    }`;
-    const totalFinished = [...counts.values()].reduce((s, c) => s + c.finished, 0);
-    const totalLoaded   = [...counts.values()].reduce((s, c) => s + c.loaded, 0);
-
+function Key({ selecting }: { selecting: boolean }) {
+    const dot = 'size-2.5 shrink-0 rounded-full';
     return (
-        <div className="absolute right-3 top-3 max-h-[580px] w-60 overflow-y-auto rounded-lg border border-border bg-background/95 p-3 shadow-md backdrop-blur-sm" onPointerDown={(e) => e.stopPropagation()}>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {groupBy ? `By ${groupBy}` : 'Batch Legend'}
-                {highlighted && (
-                    <button
-                        onClick={onClear}
-                        className="ml-2 rounded px-1 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
-                    >
-                        clear
-                    </button>
-                )}
-            </p>
-            {fields.length > 0 && (
-                <div className="mb-2 flex flex-col gap-1 border-b border-border pb-2">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Group by</span>
-                    <Select value={groupBy ?? BATCH_GROUPING} onValueChange={(v) => onGroupBy(v === BATCH_GROUPING ? null : v)}>
-                        <SelectTrigger className="h-7 w-full text-xs" aria-label="Group legend by"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value={BATCH_GROUPING} className="text-xs">Batch</SelectItem>
-                            {fields.map((f) => <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>)}
-                        </SelectContent>
-                    </Select>
-                </div>
+        <div className={`absolute bottom-3 left-3 z-10 flex items-center gap-4 px-3 py-2 text-xs text-muted-foreground ${overlayCard}`} onPointerDown={(e) => e.stopPropagation()}>
+            <span className="flex items-center gap-1.5"><span className={`${dot} border border-slate-400`} style={{ backgroundColor: EMPTY_HEX }} />Unloaded</span>
+            <span className="flex items-center gap-1.5"><span className={`${dot} border-2`} style={{ borderColor: FINISHED_RING_HEX }} />Finished early</span>
+            <span className="flex items-center gap-1.5"><span className={`${dot} border-2 border-white bg-slate-500`} />Overlap</span>
+            {selecting && (
+                <span className="flex items-center gap-1.5"><span className={dot} style={{ backgroundColor: SELECT_GLOW_HEX, boxShadow: `0 0 6px ${SELECT_GLOW_HEX}` }} />Selected</span>
             )}
-            {totalLoaded > 0 && (
-                <p className="mb-2 text-[10px] text-muted-foreground">
-                    Finished early:{' '}
-                    <span className="font-semibold text-amber-600 dark:text-amber-400">
-                        {totalFinished} / {totalLoaded} bobbins ({earlyRatio(totalFinished, totalLoaded)})
-                    </span>
-                </p>
-            )}
-            <div className="flex flex-col gap-0.5">
-                {groupBy
-                    ? groups.map((g) => (
-                        <button
-                            key={g.value}
-                            onClick={() => onSelectGroup(g.value)}
-                            className={rowClass(selectedGroup === g.value)}
-                            title={`Click to highlight ${groupBy}: ${g.value}`}
-                        >
-                            <span
-                                className="h-3.5 w-3.5 shrink-0 self-start rounded-sm border border-black/10 mt-0.5"
-                                style={{ backgroundColor: colors.get(g.batches[0]) }}
-                            />
-                            <span className="flex min-w-0 flex-col">
-                                <span className="truncate text-xs font-medium text-foreground">{g.value}</span>
-                                <span className="text-[10px] text-muted-foreground">
-                                    {g.batches.length} batch{g.batches.length === 1 ? '' : 'es'} · {g.loaded} bobbins
-                                </span>
-                            </span>
-                            <span className="ml-auto self-start"><FinishedBadge n={g.finished} of={g.loaded} /></span>
-                        </button>
-                    ))
-                    : batches.map((b, i) => (
-                        <button
-                            key={b.batch}
-                            onClick={() => onSelectBatch(b.batch)}
-                            className={rowClass(highlighted?.has(b.batch) ?? false)}
-                            title={`Click to highlight ${b.batch}`}
-                        >
-                            <span
-                                className="h-3.5 w-3.5 shrink-0 rounded-sm border border-black/10"
-                                style={{ backgroundColor: colors.get(b.batch) ?? PALETTE_HEX[i % PALETTE_HEX.length] }}
-                            />
-                            <span className="truncate font-mono text-xs text-foreground">{b.batch}</span>
-                            <span className="ml-auto flex shrink-0 items-center gap-1">
-                                <FinishedBadge n={counts.get(b.batch)?.finished ?? 0} of={counts.get(b.batch)?.loaded ?? 0} />
-                                <span className="text-xs text-muted-foreground">{b.net_weight.toFixed(0)} kg</span>
-                            </span>
-                        </button>
-                    ))}
-                <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
-                    <span className="h-3.5 w-3.5 shrink-0 rounded-sm border border-border" style={{ backgroundColor: EMPTY_HEX }} />
-                    <span className="text-xs text-muted-foreground">Unloaded</span>
-                </div>
-                <div className="mt-1 flex items-center gap-2">
-                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                        <span className="h-2 w-2 rounded-full border-2" style={{ borderColor: FINISHED_RING_HEX }} />
-                    </span>
-                    <span className="text-xs font-medium" style={{ color: '#b45309' }}>Finished Earlier</span>
-                </div>
-                <div className="mt-1 flex items-center gap-2">
-                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                        <span className="h-2 w-2 rounded-full border-2 border-foreground/30 shadow-[0_0_4px_rgba(0,0,0,0.5)]" />
-                    </span>
-                    <span className="text-xs font-medium text-muted-foreground">Overlap</span>
-                </div>
-            </div>
         </div>
     );
 }
@@ -913,33 +841,38 @@ function Legend({ batches, fields, groupBy, groups, colors, counts, highlighted,
 // ── Tooltip ───────────────────────────────────────────────────────────────────
 
 function Tooltip({ info }: { info: HoverInfo }) {
+    const fields: [string, string][] = [
+        ['Range', `${info.creel_side} ${info.creel_from} → ${info.creel_to}  (#${info.posIdx} of ${info.totalPos})`],
+        ['Material', info.material ?? '—'],
+        ['Net weight', `${info.net_weight.toFixed(1)} kg`],
+        ...Object.entries(info.custom).filter(([, v]) => v),
+    ];
     return (
         <div
-            className="pointer-events-none fixed z-50 rounded-lg border border-border bg-popover/95 p-3 text-xs shadow-lg backdrop-blur-sm"
+            className="pointer-events-none fixed z-50 w-64 rounded-lg border border-border bg-popover/95 p-3 text-xs shadow-lg backdrop-blur-sm"
             style={{ left: info.screenX + 14, top: info.screenY - 10 }}
         >
-            <p className="mb-1.5 font-mono font-bold text-popover-foreground">{info.batch}</p>
-            <div className="space-y-0.5 text-muted-foreground">
-                <p>
-                    Bobbin:&nbsp;
-                    <span className="font-mono font-medium text-popover-foreground">
-                        {info.posSide}&nbsp;Col&nbsp;{info.posCol}&nbsp;Row&nbsp;{info.posRow}
-                    </span>
-                    <span className="ml-1.5 text-muted-foreground/60">#{info.posIdx}/{info.totalPos}</span>
-                </p>
-                <p>Range: <span className="font-medium text-popover-foreground">{info.creel_side}&nbsp;{info.creel_from}→{info.creel_to}</span></p>
-                <p>Material: <span className="font-medium text-popover-foreground">{info.material ?? '—'}</span></p>
-                <p>Weight: <span className="font-medium text-popover-foreground">{info.net_weight.toFixed(1)} kg</span></p>
-                <p>Bobbins: <span className="font-medium text-popover-foreground">{info.count}</span></p>
-                {Object.entries(info.custom).filter(([, v]) => v).map(([k, v]) => (
-                    <p key={k}>{k}: <span className="font-medium text-popover-foreground">{v}</span></p>
-                ))}
-                {info.isFinishedEarlier && (
-                    <p className="mt-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-600 dark:text-amber-400">
-                        ⚠ Finished Earlier
-                    </p>
-                )}
+            <div className="mb-2 flex items-center gap-2">
+                <span className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: info.colorHex }} />
+                <span className="font-mono text-[13px] font-semibold text-popover-foreground">{info.batch}</span>
+                <span className="ml-auto font-mono text-[11px] text-muted-foreground">{info.posSide} {info.posCol}{info.posRow}</span>
             </div>
+            <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1">
+                {fields.map(([k, v]) => (
+                    <div key={k} className="contents">
+                        <dt className="truncate text-muted-foreground">{k}</dt>
+                        <dd className="font-medium text-popover-foreground">{v}</dd>
+                    </div>
+                ))}
+            </dl>
+            {info.isFinishedEarlier && (
+                <p className="mt-2 rounded bg-amber-500/15 px-2 py-1 font-semibold text-amber-600 dark:text-amber-400">Finished early</p>
+            )}
+            {info.loaded > info.count && (
+                <p className="mt-2 flex items-center gap-1.5 rounded bg-orange-500/10 px-2 py-1 font-medium text-orange-700 dark:text-orange-400">
+                    <TriangleAlert className="size-3" />Over quota: {info.loaded} of {info.count} loaded
+                </p>
+            )}
         </div>
     );
 }
@@ -962,7 +895,7 @@ function EmptyTooltip({ info }: { info: ClickInfo }) {
 
 // memo prevents tooltip-state re-renders (setHovered / setEmptyHover) from cascading
 // into the R3F Canvas and triggering scene reconciliation during a click.
-const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, onHover, highlighted, colors, visibleSides, selectedPositions, onReady, onAssignHover, onEmptyHover }: {
+const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, onHover, highlighted, colors, visibleSides, selectedPositions, onReady, onAssignHover, onEmptyHover, controlsRef, onUserMove }: {
     batches: BatchItem[]; finishedPositions: FinishedPosition[];
     onHover: (info: HoverInfo | null) => void;
     highlighted: Set<string> | null;
@@ -972,18 +905,17 @@ const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, on
     onReady?: () => void;
     onAssignHover?: (info: ClickInfo | null) => void;
     onEmptyHover?: (info: ClickInfo | null) => void;
+    controlsRef: RefObject<Controls | null>;
+    onUserMove: () => void;
 }) {
     const cameraRef    = useRef<THREE.Camera | null>(null);
     const domElemRef   = useRef<HTMLCanvasElement | null>(null);
     const [ready, setReady] = useState(false);
 
-    // Default camera: standing at the aisle entry, slightly elevated, looking down the aisle
-    const cx = (COLS * COL_PITCH) / 2;
-
     return (
         <Canvas
             frameloop="demand"
-            camera={{ position: [cx, 22, 80], fov: 52, near: 0.01, far: 2000 }}
+            camera={{ position: DEFAULT_CAMERA, fov: 52, near: 0.01, far: 2000 }}
             gl={{ antialias: false, alpha: true, powerPreference: 'high-performance' }}
             style={{ background: '#475569' }}
             onCreated={({ camera, gl }) => {
@@ -1007,6 +939,8 @@ const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, on
                         selectedPositions={selectedPositions}
                         onAssignHover={onAssignHover}
                         onEmptyHover={onEmptyHover}
+                        controlsRef={controlsRef}
+                        onUserMove={onUserMove}
                     />
                 )}
             </Suspense>
@@ -1014,14 +948,28 @@ const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, on
     );
 });
 
+// Stable defaults: inline literals would be new objects on every render and
+// defeat the memoisation downstream.
+const NO_FINISHED_POSITIONS: FinishedPosition[] = [];
+const ALL_VISIBLE_SIDES: SideName[] = ['AI', 'AO', 'BI', 'BO'];
+const NO_SELECTED_POSITIONS: Set<string> = new Set();
+
+/**
+ * The 3D creel. Colours and highlighting come from the page (its batch panel owns grouping);
+ * passing onPositionToggle turns on click-to-select.
+ */
 export function Creel3DViewer({
     batches,
-    finishedPositions = [],
-    visibleSides = ['AI', 'AO', 'BI', 'BO'],
-    selectedPositions = new Set(),
+    colors,
+    highlighted,
+    finishedPositions = NO_FINISHED_POSITIONS,
+    visibleSides = ALL_VISIBLE_SIDES,
+    selectedPositions = NO_SELECTED_POSITIONS,
     onPositionToggle,
 }: {
     batches: BatchItem[];
+    colors: Map<string, string>;
+    highlighted: Set<string> | null;
     finishedPositions?: FinishedPosition[];
     visibleSides?: SideName[];
     selectedPositions?: Set<string>;
@@ -1029,8 +977,9 @@ export function Creel3DViewer({
 }) {
     const [hovered, setHovered]             = useState<HoverInfo | null>(null);
     const [emptyHover, setEmptyHover]       = useState<ClickInfo | null>(null);
-    const [selectedBatch, setSelectedBatch] = useState<string | null>(null);
     const [sceneReady, setSceneReady]       = useState(false);
+    const [view, setView]                   = useState<CameraView | null>(null);
+    const controlsRef = useRef<Controls | null>(null);
 
     // assignHoverRef: current bobbin under cursor (null when cursor leaves the mesh).
     // lastHoverRef:   last known valid hover — never cleared on leave, only updated on move.
@@ -1050,6 +999,7 @@ export function Creel3DViewer({
     const lastHoverRef   = useRef<ClickInfo | null>(null);
 
     const handleSceneReady = useCallback(() => setSceneReady(true), []);
+    const handleUserMove   = useCallback(() => setView(null), []);
 
     // Pure click-tracking — no state mutations so R3F re-renders never break the click path.
     const handleAssignHover = useCallback((info: ClickInfo | null) => {
@@ -1063,42 +1013,22 @@ export function Creel3DViewer({
         setEmptyHover(info);
     }, []);
 
-    const [groupByRaw, setGroupBy]          = useState<string | null>(null);
-    const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
-
-    const fields  = useMemo(() => [...new Set(batches.flatMap((b) => Object.keys(b.custom ?? {})))], [batches]);
-    const groupBy = groupByRaw && fields.includes(groupByRaw) ? groupByRaw : null; // field may have been removed
-    const counts  = useMemo(() => countBobbins(batches, finishedPositions), [batches, finishedPositions]);
-    const groups  = useMemo(() => (groupBy ? groupBatches(batches, groupBy, counts) : []), [batches, groupBy, counts]);
-
-    // Bobbin colours: per batch, or one colour per group when grouping by a field.
-    // Memoised (like `highlighted`) so SceneWrapper's memo still skips tooltip-only re-renders.
-    const colors = useMemo(() => {
-        const m = new Map<string, string>();
-        if (groupBy) groups.forEach((g, gi) => g.batches.forEach((b) => m.set(b, PALETTE_HEX[gi % PALETTE_HEX.length])));
-        else batches.forEach((b, i) => m.set(b.batch, PALETTE_HEX[i % PALETTE_HEX.length]));
-        return m;
-    }, [batches, groupBy, groups]);
-
-    const handleSelectBatch = (batchId: string) =>
-        setSelectedBatch((prev) => (prev === batchId ? null : batchId));
-    const handleSelectGroup = (value: string) =>
-        setSelectedGroup((prev) => (prev === value ? null : value));
-    const handleGroupBy = (field: string | null) => {
-        setSelectedBatch(null);
-        setSelectedGroup(null);
-        setGroupBy(field);
+    // Camera buttons move the camera directly; controls.update() fires 'change', which re-renders the scene.
+    const moveCamera = (position: [number, number, number]) => {
+        const c = controlsRef.current;
+        if (!c) return;
+        c.target.set(CAM_X, CAM_Y, 0);
+        c.object.position.set(...position);
+        c.update();
     };
-    const clearHighlight = () => { setSelectedBatch(null); setSelectedGroup(null); };
-
-    // Batches to make glow: one clicked batch (batch mode) or every batch in the clicked group.
-    const highlighted = useMemo<Set<string> | null>(() => {
-        if (groupBy) {
-            const g = groups.find((x) => x.value === selectedGroup);
-            return g ? new Set(g.batches) : null;
-        }
-        return selectedBatch ? new Set([selectedBatch]) : null;
-    }, [groupBy, groups, selectedGroup, selectedBatch]);
+    const handleView  = (v: CameraView) => { moveCamera(CAMERA_VIEWS[v]); setView(v); };
+    const handleReset = () => { moveCamera(DEFAULT_CAMERA); setView(null); };
+    const handleZoom  = (factor: number) => {
+        const c = controlsRef.current;
+        if (!c) return;
+        c.object.position.sub(c.target).multiplyScalar(factor).add(c.target);
+        c.update();
+    };
 
     const pointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
@@ -1129,12 +1059,14 @@ export function Creel3DViewer({
         if (clickInfo) onPositionToggle?.(clickInfo.pos);
     }, [onPositionToggle]);
 
+    const selecting = !!onPositionToggle;
+
     return (
         <div
             className="relative h-full w-full"
-            onPointerDown={onPositionToggle ? handleDivPointerDown : undefined}
-            onPointerUp={onPositionToggle ? handleDivPointerUp : undefined}
-            style={onPositionToggle ? { cursor: 'crosshair' } : undefined}
+            onPointerDown={selecting ? handleDivPointerDown : undefined}
+            onPointerUp={selecting ? handleDivPointerUp : undefined}
+            style={selecting ? { cursor: 'crosshair' } : undefined}
         >
             {/* Loading overlay — shown until Three.js scene fires its first frame */}
             {!sceneReady && (
@@ -1155,31 +1087,18 @@ export function Creel3DViewer({
                 onReady={handleSceneReady}
                 onAssignHover={handleAssignHover}
                 onEmptyHover={handleEmptyHover}
+                controlsRef={controlsRef}
+                onUserMove={handleUserMove}
             />
-            <Legend
-                batches={batches}
-                fields={fields}
-                groupBy={groupBy}
-                groups={groups}
-                colors={colors}
-                counts={counts}
-                highlighted={highlighted}
-                selectedGroup={selectedGroup}
-                onGroupBy={handleGroupBy}
-                onSelectBatch={handleSelectBatch}
-                onSelectGroup={handleSelectGroup}
-                onClear={clearHighlight}
-            />
+            <CameraControls view={view} onView={handleView} onZoom={handleZoom} onReset={handleReset} />
+            <Key selecting={selecting} />
             {hovered && <Tooltip info={hovered} />}
             {!hovered && emptyHover && <EmptyTooltip info={emptyHover} />}
-            <div
-                className="absolute bottom-3 left-3 rounded-md border border-border/30 bg-background/60 px-3 py-1.5 text-xs text-muted-foreground backdrop-blur-sm"
-                onPointerDown={(e) => e.stopPropagation()}
-            >
-                {onPositionToggle
-                    ? `Click to select · ${selectedPositions.size > 0 ? `${selectedPositions.size} selected · ` : ''}Drag to rotate · Scroll to zoom`
+            <p className="pointer-events-none absolute bottom-5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap text-xs text-slate-200 [text-shadow:0_1px_2px_rgb(0_0_0/0.5)]">
+                {selecting
+                    ? `Click a bobbin to add or remove it${selectedPositions.size > 0 ? ` · ${selectedPositions.size} selected` : ''} · Drag to rotate · Esc clears`
                     : 'Drag to rotate · Scroll to zoom · Right-drag to pan'}
-            </div>
+            </p>
         </div>
     );
 }
