@@ -52,6 +52,7 @@ export interface ClickInfo {
 //
 //  z-axis: aisle at z=0, Rack A toward +z, Rack B toward -z (right when viewed from +X)
 
+/** Longest creel drawn. Shorter creel types drop columns from the far (left) end; column 1 stays put. */
 export const COLS = 110;
 const ROWS: RowName[] = ['A', 'B', 'C', 'D', 'E'];
 const SIDES: SideName[] = ['AO', 'AI', 'BI', 'BO'];
@@ -69,15 +70,15 @@ const ROW_Y: Record<RowName, number> = {
 const colX = (col: number) => (COLS + 1 - col) * COL_PITCH;
 
 // Camera target (middle of the creel, middle row) and the preset positions it can jump to.
-const CAM_X = (COLS * COL_PITCH) / 2;
+const camX = (cols: number) => (colX(1) + colX(cols)) / 2;
 const CAM_Y = ROW_Y['C'];
-type CameraView = 'front' | 'top' | 'iso';
-const DEFAULT_CAMERA: [number, number, number] = [CAM_X, 22, 80];
-const CAMERA_VIEWS: Record<CameraView, [number, number, number]> = {
-    front: [CAM_X, CAM_Y, 95],
-    top:   [CAM_X, 130, 0.01], // a hair off the pole so OrbitControls keeps its up direction
-    iso:   [CAM_X + 55, 45, 75],
-};
+type CameraView = 'front' | 'top' | 'iso' | 'default';
+const cameraPos = (view: CameraView, cx: number): [number, number, number] => ({
+    default: [cx, 22, 80],
+    front:   [cx, CAM_Y, 95],
+    top:     [cx, 130, 0.01], // a hair off the pole so OrbitControls keeps its up direction
+    iso:     [cx + 55, 45, 75],
+} as Record<CameraView, [number, number, number]>)[view];
 
 // Rack centre z-positions — Rack A at +z, Rack B at -z (right when viewed from +X)
 const RACK_A_Z = +4.5;
@@ -124,14 +125,15 @@ const PEG_GEO      = new THREE.CylinderGeometry(PEG_R,        PEG_R,        PEG_
 const FIN_RING_GEO = new THREE.TorusGeometry(BOB_R + 0.06, 0.07, 8, 16);
 const OVERLAP_GEO  = new THREE.TorusGeometry(BOB_R + 0.14, 0.04, 8, 16);
 const SELECTED_GEO = new THREE.CylinderGeometry(BOB_R * 1.04, BOB_R * 1.04, BOB_H * 1.06, 12);
+const FOCUS_GEO    = new THREE.TorusGeometry(BOB_R + 0.22, 0.09, 8, 24);
 
 // Rack frame geometry — 38 individual meshes collapsed into 3 InstancedMeshes (posts/rails/beams).
 const RACK_H       = ROW_Y['A'] + ROW_PITCH;
 const RACK_HC      = RACK_H / 2 - ROW_PITCH * 0.5;
 const RAIL_W       = COLS * COL_PITCH + COL_PITCH;
-const RAIL_CX      = COLS * COL_PITCH * 0.5 + COL_PITCH * 0.5;
 const BEAM_Y       = RACK_HC + RACK_H / 2 + 0.2;
-const RACK_POST_XS = [1, 11, 21, 31, 41, 51, 61, 71, 81, 91, 101, 110].map(c => c * COL_PITCH);
+// A post every 10 columns from column 1, plus one at the last column.
+const rackPostCols = (cols: number) => [...Array.from({ length: Math.ceil((cols - 1) / 10) }, (_, i) => 1 + i * 10), cols];
 const RACK_RAIL_YS = [
     ROW_Y['A'] + ROW_PITCH * 0.55,
     (ROW_Y['A'] + ROW_Y['B']) / 2,
@@ -144,21 +146,26 @@ const RACK_ZS          = [RACK_A_Z, RACK_B_Z];
 const RACK_POST_GEO    = new THREE.BoxGeometry(0.12, RACK_H + 0.3, 0.12);
 const RACK_RAIL_GEO    = new THREE.BoxGeometry(RAIL_W, 0.09, 0.09);
 const RACK_BEAM_GEO    = new THREE.BoxGeometry(RAIL_W, 0.18, 0.18);
-const RACK_POST_COUNT  = RACK_POST_XS.length * RACK_ZS.length;  // 24
+const RACK_POST_COUNT  = rackPostCols(COLS).length * RACK_ZS.length;  // capacity at the longest creel
 const RACK_RAIL_COUNT  = RACK_RAIL_YS.length * RACK_ZS.length;  // 12
 const RACK_BEAM_COUNT  = RACK_ZS.length;                         // 2
 
-// Pre-baked instance matrices for the rack frame — static forever, computed once.
+// Instance matrices for the rack frame. Rails and beams are scaled along x to the creel length.
 const _rackDummy = new THREE.Object3D();
-const RACK_POST_MATRICES = RACK_ZS.flatMap(z =>
-    RACK_POST_XS.map(x => { _rackDummy.position.set(x, RACK_HC, z); _rackDummy.updateMatrix(); return _rackDummy.matrix.clone(); })
-);
-const RACK_RAIL_MATRICES = RACK_ZS.flatMap(z =>
-    RACK_RAIL_YS.map(y => { _rackDummy.position.set(RAIL_CX, y, z); _rackDummy.updateMatrix(); return _rackDummy.matrix.clone(); })
-);
-const RACK_BEAM_MATRICES = RACK_ZS.map(z =>
-    (_rackDummy.position.set(RAIL_CX, BEAM_Y, z), _rackDummy.updateMatrix(), _rackDummy.matrix.clone())
-);
+const at = (x: number, y: number, z: number, sx = 1) => {
+    _rackDummy.position.set(x, y, z);
+    _rackDummy.scale.set(sx, 1, 1);
+    _rackDummy.updateMatrix();
+    return _rackDummy.matrix.clone();
+};
+function rackMatrices(cols: number) {
+    const cx = camX(cols), sx = (cols + 1) / (COLS + 1);
+    return {
+        posts: RACK_ZS.flatMap(z => rackPostCols(cols).map(c => at(colX(c), RACK_HC, z))),
+        rails: RACK_ZS.flatMap(z => RACK_RAIL_YS.map(y => at(cx, y, z, sx))),
+        beams: RACK_ZS.map(z => at(cx, BEAM_Y, z, sx)),
+    };
+}
 
 // Reusable scratch objects — avoids per-event/per-effect heap allocation.
 const _dummy = new THREE.Object3D();
@@ -181,10 +188,11 @@ const PEG_COLOR          = '#374151';  // dark metal grey
 const FINISHED_RING_HEX  = '#f59e0b';  // amber — finish-earlier indicator ring
 const OVERLAP_RING_HEX   = '#ffffff';  // white glow — position claimed by multiple batches
 const SELECT_GLOW_HEX    = '#facc15';  // bright yellow — multi-select highlight
+const FOCUS_RING_HEX     = '#06b6d4';  // cyan — the projection's selected point
 
 // ── geometry instances helpers ─────────────────────────────────────────────────
 
-/** Build the 2000 canonical positions once. */
+/** Every position on the longest creel, built once; scenes filter it to their column count. */
 const ALL_POSITIONS: Array<{ side: SideName; col: number; row: RowName }> = [];
 for (const side of SIDES) {
     for (let col = 1; col <= COLS; col++) {
@@ -203,13 +211,15 @@ function placeBobbinMatrix(out: THREE.Object3D, col: number, row: RowName, side:
 // ── AllBobbinFixtures — pegs + flanges for every position ─────────────────────
 // These are the same for every position (colour doesn't change), so one draw call each.
 
-function AllBobbinFixtures({ visibleSides }: { visibleSides: SideName[] }) {
+type Slot = { side: SideName; col: number; row: RowName };
+
+function AllBobbinFixtures({ slots, visibleSides }: { slots: Slot[]; visibleSides: SideName[] }) {
     const pegRef = useRef<THREE.InstancedMesh>(null!);
     const flgRef = useRef<THREE.InstancedMesh>(null!);
 
     const positions = useMemo(
-        () => ALL_POSITIONS.filter(({ side }) => visibleSides.includes(side)),
-        [visibleSides],
+        () => slots.filter(({ side }) => visibleSides.includes(side)),
+        [slots, visibleSides],
     );
 
     useLayoutEffect(() => {
@@ -241,7 +251,8 @@ function AllBobbinFixtures({ visibleSides }: { visibleSides: SideName[] }) {
 
 // ── EmptyBobbins ──────────────────────────────────────────────────────────────
 
-function EmptyBobbins({ occupiedKeys, visibleSides, onAssignHover, onEmptyHover }: {
+function EmptyBobbins({ slots, occupiedKeys, visibleSides, onAssignHover, onEmptyHover }: {
+    slots: Slot[];
     occupiedKeys: Set<string>;
     visibleSides: SideName[];
     onAssignHover?: (info: ClickInfo | null) => void;
@@ -251,12 +262,12 @@ function EmptyBobbins({ occupiedKeys, visibleSides, onAssignHover, onEmptyHover 
     const { camera, gl } = useThree();
 
     const empties = useMemo(
-        () => ALL_POSITIONS.filter(
+        () => slots.filter(
             ({ side, col, row }) =>
                 visibleSides.includes(side) &&
                 !occupiedKeys.has(`${side}:${col}:${row}`)
         ),
-        [occupiedKeys, visibleSides],
+        [slots, occupiedKeys, visibleSides],
     );
 
     useLayoutEffect(() => {
@@ -403,19 +414,20 @@ function OverlapMarkers({ overlapKeys }: { overlapKeys: Set<string> }) {
 
 // ── SelectedBobbins — bright yellow glow on manually selected positions ───────
 
-function SelectedBobbins({ selectedPositions, visibleSides }: {
+function SelectedBobbins({ slots, selectedPositions, visibleSides }: {
+    slots: Slot[];
     selectedPositions: Set<string>;
     visibleSides: SideName[];
 }) {
     const meshRef = useRef<THREE.InstancedMesh>(null!);
 
     const positions = useMemo(
-        () => ALL_POSITIONS.filter(
+        () => slots.filter(
             ({ side, col, row }) =>
                 visibleSides.includes(side) &&
                 selectedPositions.has(`${side}:${col}:${row}`)
         ),
-        [selectedPositions, visibleSides],
+        [slots, selectedPositions, visibleSides],
     );
 
     useLayoutEffect(() => {
@@ -549,19 +561,21 @@ function BatchBobbins({ batch, displayPositions, colorHex, finishedKeys, isSelec
 
 // ── RackFrames — both racks as 3 InstancedMeshes (was 36 individual meshes) ───
 
-function RackFrames() {
+function RackFrames({ cols }: { cols: number }) {
     const postRef = useRef<THREE.InstancedMesh>(null!);
     const railRef = useRef<THREE.InstancedMesh>(null!);
     const beamRef = useRef<THREE.InstancedMesh>(null!);
 
     useLayoutEffect(() => {
-        RACK_POST_MATRICES.forEach((m, i) => postRef.current.setMatrixAt(i, m));
-        RACK_RAIL_MATRICES.forEach((m, i) => railRef.current.setMatrixAt(i, m));
-        RACK_BEAM_MATRICES.forEach((m, i) => beamRef.current.setMatrixAt(i, m));
+        const m = rackMatrices(cols);
+        postRef.current.count = m.posts.length;
+        m.posts.forEach((x, i) => postRef.current.setMatrixAt(i, x));
+        m.rails.forEach((x, i) => railRef.current.setMatrixAt(i, x));
+        m.beams.forEach((x, i) => beamRef.current.setMatrixAt(i, x));
         postRef.current.instanceMatrix.needsUpdate = true;
         railRef.current.instanceMatrix.needsUpdate = true;
         beamRef.current.instanceMatrix.needsUpdate = true;
-    }, []);
+    }, [cols]);
 
     return (
         <>
@@ -575,6 +589,16 @@ function RackFrames() {
                 <meshStandardMaterial color="#2d5a27" metalness={0.4} roughness={0.5} />
             </instancedMesh>
         </>
+    );
+}
+
+// ── FocusMarker — cyan ring on the cord projection's selected point ───────────
+
+function FocusMarker({ pos }: { pos: BatchPosition }) {
+    return (
+        <mesh position={[colX(pos.column), ROW_Y[pos.row], SIDE_Z[pos.side]]} rotation={[Math.PI / 2, 0, 0]} geometry={FOCUS_GEO}>
+            <meshStandardMaterial color={FOCUS_RING_HEX} emissive={FOCUS_RING_HEX} emissiveIntensity={1.2} roughness={0.2} />
+        </mesh>
     );
 }
 
@@ -594,9 +618,9 @@ function useSceneLabelColors() {
     return c;
 }
 
-function SceneLabels() {
+function SceneLabels({ cols }: { cols: number }) {
     const labelY  = ROW_Y['A'] + ROW_PITCH * 1.2;
-    const cx      = COLS * COL_PITCH * 0.5;
+    const cx      = camX(cols);
     const lc      = useSceneLabelColors();
 
     return (
@@ -615,7 +639,7 @@ function SceneLabels() {
             )}
 
             {/* Column markers — every 25 columns */}
-            {[25, 50, 75, 100, 110].map((c) => (
+            {[...[25, 50, 75, 100].filter((c) => c < cols - 5), cols].map((c) => (
                 <Text key={c} position={[colX(c), labelY, SIDE_Z['AI']]} fontSize={0.5} color={lc.dim} anchorX="center" anchorY="bottom">
                     {c}
                 </Text>
@@ -650,7 +674,8 @@ function SceneInvalidator() {
 
 // ── Scene ─────────────────────────────────────────────────────────────────────
 
-function CreelScene({ batches, finishedPositions, onHover, camera, domElement, highlighted, colors, visibleSides, selectedPositions, onAssignHover, onEmptyHover, controlsRef, onUserMove }: {
+function CreelScene({ cols, focus, batches, finishedPositions, onHover, camera, domElement, highlighted, colors, visibleSides, selectedPositions, onAssignHover, onEmptyHover, controlsRef, onUserMove }: {
+    cols: number; focus: BatchPosition | null;
     batches: BatchItem[]; finishedPositions: FinishedPosition[];
     onHover: (info: HoverInfo | null) => void;
     camera: THREE.Camera; domElement: HTMLCanvasElement;
@@ -704,18 +729,20 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
     }, [batches]);
 
     const { invalidate } = useThree();
+    const slots = useMemo(() => ALL_POSITIONS.filter((p) => p.col <= cols), [cols]);
+    const cx = camX(cols);
 
     return (
         <>
             <SceneInvalidator />
             <ambientLight intensity={0.65} />
-            <directionalLight position={[CAM_X, 30, 0]}  intensity={1.0} />
-            <directionalLight position={[CAM_X, 10, 40]} intensity={0.6} />
+            <directionalLight position={[cx, 30, 0]}  intensity={1.0} />
+            <directionalLight position={[cx, 10, 40]} intensity={0.6} />
 
             <OrbitControls
                 ref={controlsRef}
                 makeDefault
-                target={[CAM_X, CAM_Y, 0]}
+                target={[cx, CAM_Y, 0]}
                 onStart={onUserMove}
                 enableDamping
                 dampingFactor={0.07}
@@ -724,13 +751,13 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
                 onChange={() => invalidate()}
             />
 
-            <RackFrames />
+            <RackFrames cols={cols} />
 
             {/* Pegs + flanges (filtered by visibleSides) */}
-            <AllBobbinFixtures visibleSides={visibleSides} />
+            <AllBobbinFixtures slots={slots} visibleSides={visibleSides} />
 
             {/* Bobbin bodies — empty positions */}
-            <EmptyBobbins occupiedKeys={occupiedKeys} visibleSides={visibleSides} onAssignHover={onAssignHover} onEmptyHover={onEmptyHover} />
+            <EmptyBobbins slots={slots} occupiedKeys={occupiedKeys} visibleSides={visibleSides} onAssignHover={onAssignHover} onEmptyHover={onEmptyHover} />
 
             {/* Bobbin bodies — one coloured mesh per batch.
                 Normal display: deduped positions (first batch wins each position).
@@ -758,12 +785,14 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, h
             <OverlapMarkers overlapKeys={overlapKeys} />
 
             {/* Yellow glow on user-selected bobbins (for assignment) */}
-            <SelectedBobbins selectedPositions={selectedPositions} visibleSides={visibleSides} />
+            <SelectedBobbins slots={slots} selectedPositions={selectedPositions} visibleSides={visibleSides} />
 
             {/* Amber rings on finished-earlier positions — rendered last so always visible */}
             <FinishedEarlierRings finishedPositions={finishedPositions} />
 
-            <SceneLabels />
+            {focus && <FocusMarker pos={focus} />}
+
+            <SceneLabels cols={cols} />
 
             {/* View cube — click any face to jump to that orthographic view. Sits under the camera buttons. */}
             <GizmoHelper alignment="top-right" margin={[72, 130]}>
@@ -840,11 +869,12 @@ function Key({ selecting }: { selecting: boolean }) {
 
 // ── Tooltip ───────────────────────────────────────────────────────────────────
 
-function Tooltip({ info }: { info: HoverInfo }) {
+function Tooltip({ info, cord }: { info: HoverInfo; cord: string | null }) {
     const fields: [string, string][] = [
         ['Range', `${info.creel_side} ${info.creel_from} → ${info.creel_to}  (#${info.posIdx} of ${info.totalPos})`],
         ['Material', info.material ?? '—'],
         ['Net weight', `${info.net_weight.toFixed(1)} kg`],
+        ...(cord ? [['Cord', cord] as [string, string]] : []),
         ...Object.entries(info.custom).filter(([, v]) => v),
     ];
     return (
@@ -877,7 +907,7 @@ function Tooltip({ info }: { info: HoverInfo }) {
     );
 }
 
-function EmptyTooltip({ info }: { info: ClickInfo }) {
+function EmptyTooltip({ info, cord }: { info: ClickInfo; cord: string | null }) {
     return (
         <div
             className="pointer-events-none fixed z-50 rounded-lg border border-border bg-popover/95 px-2.5 py-2 text-xs shadow-lg backdrop-blur-sm"
@@ -886,7 +916,7 @@ function EmptyTooltip({ info }: { info: ClickInfo }) {
             <p className="font-mono font-semibold text-popover-foreground">
                 {info.pos.side}&nbsp;·&nbsp;Col&nbsp;{info.pos.column}&nbsp;·&nbsp;Row&nbsp;{info.pos.row}
             </p>
-            <p className="mt-0.5 text-muted-foreground">Unloaded</p>
+            <p className="mt-0.5 text-muted-foreground">Unloaded{cord ? ` · cord ${cord}` : ''}</p>
         </div>
     );
 }
@@ -895,7 +925,8 @@ function EmptyTooltip({ info }: { info: ClickInfo }) {
 
 // memo prevents tooltip-state re-renders (setHovered / setEmptyHover) from cascading
 // into the R3F Canvas and triggering scene reconciliation during a click.
-const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, onHover, highlighted, colors, visibleSides, selectedPositions, onReady, onAssignHover, onEmptyHover, controlsRef, onUserMove }: {
+const SceneWrapper = memo(function SceneWrapper({ cols, focus, batches, finishedPositions, onHover, highlighted, colors, visibleSides, selectedPositions, onReady, onAssignHover, onEmptyHover, controlsRef, onUserMove }: {
+    cols: number; focus: BatchPosition | null;
     batches: BatchItem[]; finishedPositions: FinishedPosition[];
     onHover: (info: HoverInfo | null) => void;
     highlighted: Set<string> | null;
@@ -915,7 +946,7 @@ const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, on
     return (
         <Canvas
             frameloop="demand"
-            camera={{ position: DEFAULT_CAMERA, fov: 52, near: 0.01, far: 2000 }}
+            camera={{ position: cameraPos('default', camX(cols)), fov: 52, near: 0.01, far: 2000 }}
             gl={{ antialias: false, alpha: true, powerPreference: 'high-performance' }}
             style={{ background: '#475569' }}
             onCreated={({ camera, gl }) => {
@@ -928,6 +959,8 @@ const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, on
             <Suspense fallback={null}>
                 {ready && cameraRef.current && domElemRef.current && (
                     <CreelScene
+                        cols={cols}
+                        focus={focus}
                         batches={batches}
                         finishedPositions={finishedPositions}
                         onHover={onHover}
@@ -966,6 +999,9 @@ export function Creel3DViewer({
     visibleSides = ALL_VISIBLE_SIDES,
     selectedPositions = NO_SELECTED_POSITIONS,
     onPositionToggle,
+    cols = COLS,
+    focusPosition = null,
+    cordLabel,
 }: {
     batches: BatchItem[];
     colors: Map<string, string>;
@@ -974,7 +1010,22 @@ export function Creel3DViewer({
     visibleSides?: SideName[];
     selectedPositions?: Set<string>;
     onPositionToggle?: (pos: BatchPosition) => void;
+    /** Columns on this creel type; positions beyond it are not drawn. */
+    cols?: number;
+    /** Bobbin to ring and pan the camera to (the cord projection's selected point). */
+    focusPosition?: BatchPosition | null;
+    /** Cord numbers for a position, shown in the hover tooltip. */
+    cordLabel?: (pos: BatchPosition) => string | null;
 }) {
+    // Positions past the last column have no bobbin on this creel type.
+    const shownBatches = useMemo(
+        () => (cols >= COLS ? batches : batches.map((b) => ({ ...b, positions: b.positions.filter((p) => p.column <= cols) }))),
+        [batches, cols],
+    );
+    const shownFinished = useMemo(
+        () => (cols >= COLS ? finishedPositions : finishedPositions.filter((p) => p.column <= cols)),
+        [finishedPositions, cols],
+    );
     const [hovered, setHovered]             = useState<HoverInfo | null>(null);
     const [emptyHover, setEmptyHover]       = useState<ClickInfo | null>(null);
     const [sceneReady, setSceneReady]       = useState(false);
@@ -1014,15 +1065,35 @@ export function Creel3DViewer({
     }, []);
 
     // Camera buttons move the camera directly; controls.update() fires 'change', which re-renders the scene.
-    const moveCamera = (position: [number, number, number]) => {
+    const moveCamera = useCallback((v: CameraView) => {
         const c = controlsRef.current;
         if (!c) return;
-        c.target.set(CAM_X, CAM_Y, 0);
-        c.object.position.set(...position);
+        c.target.set(camX(cols), CAM_Y, 0);
+        c.object.position.set(...cameraPos(v, camX(cols)));
         c.update();
-    };
-    const handleView  = (v: CameraView) => { moveCamera(CAMERA_VIEWS[v]); setView(v); };
-    const handleReset = () => { moveCamera(DEFAULT_CAMERA); setView(null); };
+    }, [cols]);
+    const handleView  = (v: CameraView) => { moveCamera(v); setView(v); };
+    const handleReset = () => { moveCamera('default'); setView(null); };
+
+    // Re-centre when the creel type changes length.
+    const firstCols = useRef(cols);
+    useEffect(() => {
+        if (cols === firstCols.current) return;
+        firstCols.current = cols;
+        moveCamera('default');
+        setView(null);
+    }, [cols, moveCamera]);
+
+    // Pan (keeping the viewing angle) so the focused bobbin is the orbit centre.
+    useEffect(() => {
+        const c = controlsRef.current;
+        if (!c || !focusPosition) return;
+        const to = new THREE.Vector3(colX(focusPosition.column), ROW_Y[focusPosition.row], SIDE_Z[focusPosition.side]);
+        c.object.position.add(to.clone().sub(c.target));
+        c.target.copy(to);
+        c.update();
+        setView(null);
+    }, [focusPosition]);
     const handleZoom  = (factor: number) => {
         const c = controlsRef.current;
         if (!c) return;
@@ -1077,8 +1148,10 @@ export function Creel3DViewer({
             )}
 
             <SceneWrapper
-                batches={batches}
-                finishedPositions={finishedPositions}
+                cols={cols}
+                focus={focusPosition}
+                batches={shownBatches}
+                finishedPositions={shownFinished}
                 onHover={setHovered}
                 highlighted={highlighted}
                 colors={colors}
@@ -1092,8 +1165,8 @@ export function Creel3DViewer({
             />
             <CameraControls view={view} onView={handleView} onZoom={handleZoom} onReset={handleReset} />
             <Key selecting={selecting} />
-            {hovered && <Tooltip info={hovered} />}
-            {!hovered && emptyHover && <EmptyTooltip info={emptyHover} />}
+            {hovered && <Tooltip info={hovered} cord={cordLabel?.({ side: hovered.posSide, column: hovered.posCol, row: hovered.posRow }) ?? null} />}
+            {!hovered && emptyHover && <EmptyTooltip info={emptyHover} cord={cordLabel?.(emptyHover.pos) ?? null} />}
             <p className="pointer-events-none absolute bottom-5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap text-xs text-slate-200 [text-shadow:0_1px_2px_rgb(0_0_0/0.5)]">
                 {selecting
                     ? `Click a bobbin to add or remove it${selectedPositions.size > 0 ? ` · ${selectedPositions.size} selected` : ''} · Drag to rotate · Esc clears`
