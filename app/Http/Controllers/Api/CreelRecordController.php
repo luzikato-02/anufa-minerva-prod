@@ -145,7 +145,7 @@ class CreelRecordController extends Controller
             'batches.*.batch'              => 'required|string',
             'batches.*.positions'          => 'present|array',
             'batches.*.positions.*.side'   => 'required|string|in:AI,AO,BI,BO',
-            'batches.*.positions.*.column' => 'required|integer|min:1|max:100',
+            'batches.*.positions.*.column' => 'required|integer|min:1|max:110',
             'batches.*.positions.*.row'    => 'required|string|in:A,B,C,D,E',
         ]);
 
@@ -213,6 +213,16 @@ class CreelRecordController extends Controller
             'raw_batches.*.material'     => 'nullable|string',
             'raw_batches.*.shift_load'   => 'nullable|string',
             'raw_batches.*.user_name'    => 'nullable|string',
+            // User-defined batch fields: { "Machine No.": "12", ... }. Keys are user input too.
+            'raw_batches.*.custom'       => ['nullable', 'array', 'max:20', function ($attr, $value, $fail) {
+                foreach (array_keys((array) $value) as $key) {
+                    if (! is_string($key) || trim($key) === '' || mb_strlen($key) > 50) {
+                        $fail('Custom field names must be 1–50 characters.');
+                        return;
+                    }
+                }
+            }],
+            'raw_batches.*.custom.*'     => 'nullable|string|max:255',
         ]);
 
         $record->update(['raw_batches' => $request->input('raw_batches')]);

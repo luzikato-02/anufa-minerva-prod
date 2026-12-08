@@ -1,5 +1,6 @@
 import { GizmoHelper, GizmoViewcube, GizmoViewport, OrbitControls, Text } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader2 } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -15,6 +16,7 @@ interface BatchItem {
     batch: string; net_weight: number; creel_side: string;
     creel_from: string; creel_to: string; count: number;
     material: string | null; positions: BatchPosition[];
+    custom?: Record<string, string>;
 }
 
 interface FinishedPosition {
@@ -27,6 +29,7 @@ interface HoverInfo {
     posIdx: number; totalPos: number;
     posSide: SideName; posCol: number; posRow: RowName;
     isFinishedEarlier: boolean; finishedMeters?: number;
+    custom: Record<string, string>;
     screenX: number; screenY: number;
 }
 
@@ -47,7 +50,7 @@ export interface ClickInfo {
 //
 //  z-axis: aisle at z=0, Rack A toward +z, Rack B toward -z (right when viewed from +X)
 
-const COLS  = 100;
+export const COLS = 110;
 const ROWS: RowName[] = ['A', 'B', 'C', 'D', 'E'];
 const SIDES: SideName[] = ['AO', 'AI', 'BI', 'BO'];
 
@@ -60,7 +63,7 @@ const ROW_Y: Record<RowName, number> = {
     A: ROW_PITCH * 4, B: ROW_PITCH * 3, C: ROW_PITCH * 2, D: ROW_PITCH * 1, E: 0,
 };
 
-// Column → world-space x. Reversed so column 1 is at the right end and column 100 at the left.
+// Column → world-space x. Reversed so column 1 is at the right end and the last column at the left.
 const colX = (col: number) => (COLS + 1 - col) * COL_PITCH;
 
 // Rack centre z-positions — Rack A at +z, Rack B at -z (right when viewed from +X)
@@ -98,7 +101,7 @@ const BASE_FLG_ZOFF: Record<SideName, number> = {
     AO: -FLG_OFFSET, AI: +FLG_OFFSET, BI: -FLG_OFFSET, BO: +FLG_OFFSET,
 };
 
-const TOTAL_POSITIONS = COLS * ROWS.length * SIDES.length; // 2000
+const TOTAL_POSITIONS = COLS * ROWS.length * SIDES.length; // 2200
 
 // Shared geometry instances — created once at module load, never disposed (viewer is persistent).
 // ponytail: shared across all InstancedMesh instances to avoid N identical GPU uploads (one per batch before).
@@ -109,13 +112,13 @@ const FIN_RING_GEO = new THREE.TorusGeometry(BOB_R + 0.06, 0.07, 8, 16);
 const OVERLAP_GEO  = new THREE.TorusGeometry(BOB_R + 0.14, 0.04, 8, 16);
 const SELECTED_GEO = new THREE.CylinderGeometry(BOB_R * 1.04, BOB_R * 1.04, BOB_H * 1.06, 12);
 
-// Rack frame geometry — 36 individual meshes collapsed into 3 InstancedMeshes (posts/rails/beams).
+// Rack frame geometry — 38 individual meshes collapsed into 3 InstancedMeshes (posts/rails/beams).
 const RACK_H       = ROW_Y['A'] + ROW_PITCH;
 const RACK_HC      = RACK_H / 2 - ROW_PITCH * 0.5;
 const RAIL_W       = COLS * COL_PITCH + COL_PITCH;
 const RAIL_CX      = COLS * COL_PITCH * 0.5 + COL_PITCH * 0.5;
 const BEAM_Y       = RACK_HC + RACK_H / 2 + 0.2;
-const RACK_POST_XS = [1, 11, 21, 31, 41, 51, 61, 71, 81, 91, 100].map(c => c * COL_PITCH);
+const RACK_POST_XS = [1, 11, 21, 31, 41, 51, 61, 71, 81, 91, 101, 110].map(c => c * COL_PITCH);
 const RACK_RAIL_YS = [
     ROW_Y['A'] + ROW_PITCH * 0.55,
     (ROW_Y['A'] + ROW_Y['B']) / 2,
@@ -128,7 +131,7 @@ const RACK_ZS          = [RACK_A_Z, RACK_B_Z];
 const RACK_POST_GEO    = new THREE.BoxGeometry(0.12, RACK_H + 0.3, 0.12);
 const RACK_RAIL_GEO    = new THREE.BoxGeometry(RAIL_W, 0.09, 0.09);
 const RACK_BEAM_GEO    = new THREE.BoxGeometry(RAIL_W, 0.18, 0.18);
-const RACK_POST_COUNT  = RACK_POST_XS.length * RACK_ZS.length;  // 22
+const RACK_POST_COUNT  = RACK_POST_XS.length * RACK_ZS.length;  // 24
 const RACK_RAIL_COUNT  = RACK_RAIL_YS.length * RACK_ZS.length;  // 12
 const RACK_BEAM_COUNT  = RACK_ZS.length;                         // 2
 
@@ -495,7 +498,7 @@ function BatchBobbins({ batch, displayPositions, colorHex, finishedKeys, isSelec
                 batch: batch.batch, net_weight: batch.net_weight,
                 material: batch.material, creel_side: batch.creel_side,
                 creel_from: batch.creel_from, creel_to: batch.creel_to,
-                count: batch.count,
+                count: batch.count, custom: batch.custom ?? {},
                 posIdx: id + 1, totalPos: count,
                 posSide: pos.side, posCol: pos.column, posRow: pos.row,
                 isFinishedEarlier: finishedKeys.has(key),
@@ -598,7 +601,7 @@ function SceneLabels() {
             )}
 
             {/* Column markers — every 25 columns */}
-            {[25, 50, 75, 100].map((c) => (
+            {[25, 50, 75, 100, 110].map((c) => (
                 <Text key={c} position={[colX(c), labelY, SIDE_Z['AI']]} fontSize={0.5} color={lc.dim} anchorX="center" anchorY="bottom">
                     {c}
                 </Text>
@@ -633,11 +636,11 @@ function SceneInvalidator() {
 
 // ── Scene ─────────────────────────────────────────────────────────────────────
 
-function CreelScene({ batches, finishedPositions, onHover, camera, domElement, selectedBatch, visibleSides, selectedPositions, onAssignHover, onEmptyHover }: {
+function CreelScene({ batches, finishedPositions, onHover, camera, domElement, highlighted, visibleSides, selectedPositions, onAssignHover, onEmptyHover }: {
     batches: BatchItem[]; finishedPositions: FinishedPosition[];
     onHover: (info: HoverInfo | null) => void;
     camera: THREE.Camera; domElement: HTMLCanvasElement;
-    selectedBatch: string | null;
+    highlighted: Set<string> | null;
     visibleSides: SideName[];
     selectedPositions: Set<string>;
     onAssignHover?: (info: ClickInfo | null) => void;
@@ -726,8 +729,8 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, s
                     displayPositions={b.positions}
                     colorHex={PALETTE_HEX[i % PALETTE_HEX.length]}
                     finishedKeys={finishedKeys}
-                    isSelected={selectedBatch === b.batch}
-                    hasSelection={selectedBatch !== null}
+                    isSelected={highlighted?.has(b.batch) ?? false}
+                    hasSelection={highlighted !== null}
                     visibleSides={visibleSides}
                     onHover={onHover}
                     onAssignHover={onAssignHover}
@@ -773,27 +776,68 @@ function CreelScene({ batches, finishedPositions, onHover, camera, domElement, s
 
 // ── Legend ────────────────────────────────────────────────────────────────────
 
-function Legend({ batches, selectedBatch, onSelectBatch }: {
+interface FieldHighlight { field: string; value: string; }
+
+function Legend({ batches, highlighted, highlight, onSelectBatch, onHighlight, onClear }: {
     batches: BatchItem[];
-    selectedBatch: string | null;
+    highlighted: Set<string> | null;
+    highlight: FieldHighlight | null;
     onSelectBatch: (batchId: string) => void;
+    onHighlight: (h: FieldHighlight | null) => void;
+    onClear: () => void;
 }) {
+    const fields = useMemo(() => [...new Set(batches.flatMap((b) => Object.keys(b.custom ?? {})))], [batches]);
+    const [field, setField] = useState<string | null>(null);
+    const activeField = highlight?.field ?? (field && fields.includes(field) ? field : fields[0]);
+    const values = useMemo(
+        () => activeField
+            ? [...new Set(batches.map((b) => b.custom?.[activeField] ?? '').filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+            : [],
+        [batches, activeField],
+    );
+
     return (
         <div className="absolute right-3 top-3 max-h-[580px] w-52 overflow-y-auto rounded-lg border border-border bg-background/95 p-3 shadow-md backdrop-blur-sm" onPointerDown={(e) => e.stopPropagation()}>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Batch Legend
-                {selectedBatch && (
+                {highlighted && (
                     <button
-                        onClick={() => onSelectBatch(selectedBatch)}
+                        onClick={onClear}
                         className="ml-2 rounded px-1 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
                     >
                         clear
                     </button>
                 )}
             </p>
+            {fields.length > 0 && activeField && (
+                <div className="mb-2 flex flex-col gap-1 border-b border-border pb-2">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Highlight by</span>
+                    <Select value={activeField} onValueChange={(f) => { setField(f); onHighlight(null); }}>
+                        <SelectTrigger className="h-7 w-full text-xs" aria-label="Highlight field"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                            {fields.map((f) => <SelectItem key={f} value={f} className="text-xs">{f}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                    <Select
+                        value={highlight?.value ?? ''}
+                        onValueChange={(v) => onHighlight({ field: activeField, value: v })}
+                        disabled={values.length === 0}
+                    >
+                        <SelectTrigger className="h-7 w-full text-xs" aria-label="Highlight value">
+                            <SelectValue placeholder={values.length ? 'Choose value…' : 'No values'} />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {values.map((v) => <SelectItem key={v} value={v} className="text-xs">{v}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                    {highlight && highlighted && (
+                        <span className="text-[10px] text-muted-foreground">{highlighted.size} batch{highlighted.size === 1 ? '' : 'es'} highlighted</span>
+                    )}
+                </div>
+            )}
             <div className="flex flex-col gap-0.5">
                 {batches.map((b, i) => {
-                    const active = selectedBatch === b.batch;
+                    const active = highlighted?.has(b.batch) ?? false;
                     return (
                         <button
                             key={b.batch}
@@ -801,7 +845,7 @@ function Legend({ batches, selectedBatch, onSelectBatch }: {
                             className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left transition-colors ${
                                 active
                                     ? 'bg-accent ring-1 ring-border'
-                                    : selectedBatch
+                                    : highlighted
                                       ? 'opacity-40 hover:opacity-70'
                                       : 'hover:bg-accent'
                             }`}
@@ -858,6 +902,9 @@ function Tooltip({ info }: { info: HoverInfo }) {
                 <p>Material: <span className="font-medium text-popover-foreground">{info.material ?? '—'}</span></p>
                 <p>Weight: <span className="font-medium text-popover-foreground">{info.net_weight.toFixed(1)} kg</span></p>
                 <p>Bobbins: <span className="font-medium text-popover-foreground">{info.count}</span></p>
+                {Object.entries(info.custom).filter(([, v]) => v).map(([k, v]) => (
+                    <p key={k}>{k}: <span className="font-medium text-popover-foreground">{v}</span></p>
+                ))}
                 {info.isFinishedEarlier && (
                     <p className="mt-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-600 dark:text-amber-400">
                         ⚠ Finished Earlier
@@ -886,10 +933,10 @@ function EmptyTooltip({ info }: { info: ClickInfo }) {
 
 // memo prevents tooltip-state re-renders (setHovered / setEmptyHover) from cascading
 // into the R3F Canvas and triggering scene reconciliation during a click.
-const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, onHover, selectedBatch, visibleSides, selectedPositions, onReady, onAssignHover, onEmptyHover }: {
+const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, onHover, highlighted, visibleSides, selectedPositions, onReady, onAssignHover, onEmptyHover }: {
     batches: BatchItem[]; finishedPositions: FinishedPosition[];
     onHover: (info: HoverInfo | null) => void;
-    selectedBatch: string | null;
+    highlighted: Set<string> | null;
     visibleSides: SideName[];
     selectedPositions: Set<string>;
     onReady?: () => void;
@@ -924,7 +971,7 @@ const SceneWrapper = memo(function SceneWrapper({ batches, finishedPositions, on
                         onHover={onHover}
                         camera={cameraRef.current}
                         domElement={domElemRef.current}
-                        selectedBatch={selectedBatch}
+                        highlighted={highlighted}
                         visibleSides={visibleSides}
                         selectedPositions={selectedPositions}
                         onAssignHover={onAssignHover}
@@ -985,8 +1032,25 @@ export function Creel3DViewer({
         setEmptyHover(info);
     }, []);
 
-    const handleSelectBatch = (batchId: string) =>
+    const [highlight, setHighlight] = useState<FieldHighlight | null>(null);
+
+    const handleSelectBatch = (batchId: string) => {
+        setHighlight(null);
         setSelectedBatch((prev) => (prev === batchId ? null : batchId));
+    };
+    const handleHighlight = (h: FieldHighlight | null) => {
+        setSelectedBatch(null);
+        setHighlight(h);
+    };
+    const clearHighlight = () => { setSelectedBatch(null); setHighlight(null); };
+
+    // Batches to make glow: one clicked batch, or every batch whose custom field matches.
+    // Memoised so SceneWrapper's memo still skips tooltip-only re-renders.
+    const highlighted = useMemo<Set<string> | null>(() => {
+        if (selectedBatch) return new Set([selectedBatch]);
+        if (highlight) return new Set(batches.filter((b) => b.custom?.[highlight.field] === highlight.value).map((b) => b.batch));
+        return null;
+    }, [selectedBatch, highlight, batches]);
 
     const pointerDownRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
@@ -1036,14 +1100,14 @@ export function Creel3DViewer({
                 batches={batches}
                 finishedPositions={finishedPositions}
                 onHover={setHovered}
-                selectedBatch={selectedBatch}
+                highlighted={highlighted}
                 visibleSides={visibleSides}
                 selectedPositions={selectedPositions}
                 onReady={handleSceneReady}
                 onAssignHover={handleAssignHover}
                 onEmptyHover={handleEmptyHover}
             />
-            <Legend batches={batches} selectedBatch={selectedBatch} onSelectBatch={handleSelectBatch} />
+            <Legend batches={batches} highlighted={highlighted} highlight={highlight} onSelectBatch={handleSelectBatch} onHighlight={handleHighlight} onClear={clearHighlight} />
             {hovered && <Tooltip info={hovered} />}
             {!hovered && emptyHover && <EmptyTooltip info={emptyHover} />}
             <div
