@@ -18,8 +18,9 @@ import {
 } from '@/components/ui/table';
 import { Head } from '@inertiajs/react';
 import axios from 'axios';
-import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, Loader2, Plus, Save, X } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, FileSpreadsheet, Loader2, Plus, Save, X } from 'lucide-react';
+import { applyFieldSheet } from '@/lib/creel-batch-fields';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 // ── types ─────────────────────────────────────────────────────────────────────
 
@@ -100,6 +101,28 @@ function RawDataDialog({
     const [error, setError]   = useState<string | null>(null);
     const [fields, setFields] = useState<string[]>(() => [...new Set(initialRaw.flatMap((r) => Object.keys(r.custom ?? {})))]);
     const [newField, setNewField] = useState('');
+    const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
+    const fileRef = useRef<HTMLInputElement>(null);
+
+    // Fill field columns from an uploaded sheet; nothing is stored until Save Changes.
+    const importSheet = async (file: File) => {
+        try {
+            const XLSX = await import('xlsx');
+            const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+            const res = applyFieldSheet(rows, fields, aoa);
+            if (!res.ok) { setImportMsg({ ok: false, text: res.error }); return; }
+            setRows(res.rows);
+            setFields(res.fields);
+            const missing = res.unmatched.length
+                ? ` Not in this record: ${res.unmatched.slice(0, 10).join(', ')}${res.unmatched.length > 10 ? ` and ${res.unmatched.length - 10} more` : ''}.`
+                : '';
+            setImportMsg({ ok: true, text: `Filled ${res.updated} batch${res.updated === 1 ? '' : 'es'} from ${file.name}. Review, then Save Changes.${missing}` });
+        } catch {
+            setImportMsg({ ok: false, text: `Could not read ${file.name}. Upload an .xlsx, .xls or .csv file.` });
+        }
+    };
 
     const update = (i: number, field: keyof RawBatch, val: string | number) =>
         setRows((prev) => prev.map((r, j) => (j === i ? { ...r, [field]: val } : r)));
@@ -166,7 +189,35 @@ function RawDataDialog({
                     <Button size="sm" variant="outline" onClick={addField} disabled={!newField.trim() || fields.length >= 20}>
                         <Plus className="mr-1 h-3.5 w-3.5" />Add field
                     </Button>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => fileRef.current?.click()}
+                        title='First row: "Batch No", then one column per field'
+                        className="ml-auto"
+                    >
+                        <FileSpreadsheet className="mr-1 h-3.5 w-3.5" />Import fields from Excel
+                    </Button>
+                    <input
+                        ref={fileRef}
+                        type="file"
+                        accept=".xlsx,.xls,.csv"
+                        className="hidden"
+                        onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) void importSheet(f);
+                        }}
+                    />
                 </div>
+                <p className="text-[11px] text-muted-foreground">
+                    Excel import: first row <span className="font-mono">Batch No</span>, then one column per field. Matching batches are filled in; empty cells keep the current value.
+                </p>
+                {importMsg && (
+                    <p className={`rounded-md px-3 py-2 text-xs ${importMsg.ok ? 'bg-muted text-foreground' : 'bg-destructive/10 text-destructive'}`}>
+                        {importMsg.text}
+                    </p>
+                )}
 
                 <div className="min-h-0 flex-1 overflow-auto">
                     <Table>
