@@ -43,9 +43,9 @@ export interface ClickInfo {
 //  Each rack has one face toward the aisle (inner) and one facing outward (outer).
 //
 //  Looking from aisle end toward the racks:
-//    [AO outer]─[■ Rack A frame ■]─[AI inner]   AISLE   [BI inner]─[■ Rack B frame ■]─[BO outer]
+//    [BO outer]─[■ Rack B frame ■]─[BI inner]   AISLE   [AI inner]─[■ Rack A frame ■]─[AO outer]
 //
-//  z-axis: aisle at z=0, Rack A toward -z (right when viewed from +X), Rack B toward +z
+//  z-axis: aisle at z=0, Rack A toward +z, Rack B toward -z (right when viewed from +X)
 
 const COLS  = 100;
 const ROWS: RowName[] = ['A', 'B', 'C', 'D', 'E'];
@@ -63,18 +63,18 @@ const ROW_Y: Record<RowName, number> = {
 // Column → world-space x. Reversed so column 1 is at the right end and column 100 at the left.
 const colX = (col: number) => (COLS + 1 - col) * COL_PITCH;
 
-// Rack centre z-positions — Rack A at -z (right when viewed from +X), Rack B at +z
-const RACK_A_Z = -4.5;
-const RACK_B_Z = +4.5;
+// Rack centre z-positions — Rack A at +z, Rack B at -z (right when viewed from +X)
+const RACK_A_Z = +4.5;
+const RACK_B_Z = -4.5;
 
 // Bobbin face z positions (sticking out from each rack face).
-// Rack A is at -z so its outer face is further -z and inner face is closer to 0.
-// Rack B is at +z so its outer face is further +z and inner face is closer to 0.
+// Rack A is at +z so its outer face is further +z and inner face is closer to 0.
+// Rack B is at -z so its outer face is further -z and inner face is closer to 0.
 const SIDE_Z: Record<SideName, number> = {
-    AO: RACK_A_Z - 1.8,   // outer face of Rack A  (-6.3)
-    AI: RACK_A_Z + 1.8,   // inner face of Rack A  (-2.7)  (toward aisle)
-    BI: RACK_B_Z - 1.8,   // inner face of Rack B  (+2.7)  (toward aisle)
-    BO: RACK_B_Z + 1.8,   // outer face of Rack B  (+6.3)
+    AO: RACK_A_Z + 1.8,   // outer face of Rack A  (+6.3)
+    AI: RACK_A_Z - 1.8,   // inner face of Rack A  (+2.7)  (toward aisle)
+    BI: RACK_B_Z + 1.8,   // inner face of Rack B  (-2.7)  (toward aisle)
+    BO: RACK_B_Z - 1.8,   // outer face of Rack B  (-6.3)
 };
 
 // Bobbin geometry sizes (large, realistic yarn packages)
@@ -90,12 +90,12 @@ const HALF_FLG = FLG_H / 2;
 const FLG_OFFSET = HALF_BOB + HALF_FLG;
 
 // Base flange z-offset per side: toward the rack frame (not outward).
-// AO at z=-6.3, rack at z=-4.5 → +z toward rack.
-// AI at z=-2.7, rack at z=-4.5 → -z toward rack.
-// BI at z=+2.7, rack at z=+4.5 → +z toward rack.
-// BO at z=+6.3, rack at z=+4.5 → -z toward rack.
+// AO at z=+6.3, rack at z=+4.5 → -z toward rack.
+// AI at z=+2.7, rack at z=+4.5 → +z toward rack.
+// BI at z=-2.7, rack at z=-4.5 → -z toward rack.
+// BO at z=-6.3, rack at z=-4.5 → +z toward rack.
 const BASE_FLG_ZOFF: Record<SideName, number> = {
-    AO: +FLG_OFFSET, AI: -FLG_OFFSET, BI: +FLG_OFFSET, BO: -FLG_OFFSET,
+    AO: -FLG_OFFSET, AI: +FLG_OFFSET, BI: -FLG_OFFSET, BO: +FLG_OFFSET,
 };
 
 const TOTAL_POSITIONS = COLS * ROWS.length * SIDES.length; // 2000
@@ -606,7 +606,7 @@ function SceneLabels() {
 
             {/* Row letters — at x+ end */}
             {ROWS.map((row) => (
-                <Text key={row} position={[colX(1) + 0.4, ROW_Y[row], SIDE_Z['AI'] - 0.5]} fontSize={0.55} color={lc.main} anchorX="left" anchorY="middle">
+                <Text key={row} position={[colX(1) + 0.4, ROW_Y[row], SIDE_Z['AI'] + 0.5]} fontSize={0.55} color={lc.main} anchorX="left" anchorY="middle">
                     {row}
                 </Text>
             ))}
