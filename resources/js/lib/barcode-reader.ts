@@ -1,5 +1,9 @@
 import 'barcode-detector/polyfill';
-import { setZXingModuleOverrides } from 'barcode-detector';
+import {
+    BarcodeDetector as ZXingBarcodeDetector,
+    prepareZXingModule,
+    setZXingModuleOverrides,
+} from 'barcode-detector';
 import zxingReaderWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 
 // Self-host the ZXing WASM binary as a bundled Vite asset instead of the
@@ -7,7 +11,8 @@ import zxingReaderWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 // runs on factory-floor networks — barcode scanning shouldn't depend on an
 // external CDN being reachable, and self-hosting also removes the ~600ms
 // cold-fetch latency from the first scan of a session.
-setZXingModuleOverrides({ locateFile: () => zxingReaderWasmUrl });
+const selfHostWasm = () => setZXingModuleOverrides({ locateFile: () => zxingReaderWasmUrl });
+selfHostWasm();
 
 // https://developer.mozilla.org/en-US/docs/Web/API/Barcode_Detection_API#supported_barcode_formats
 // Mirrors the format whitelist used by georapbox/barcode-scanner.
@@ -49,7 +54,18 @@ export class BarcodeReader {
 
     static async create(): Promise<BarcodeReader> {
         const formats = await BarcodeReader.getSupportedFormats();
-        return new BarcodeReader(formats.length > 0 ? formats : WHITELISTED_FORMATS);
+        const reader = new BarcodeReader(formats.length > 0 ? formats : WHITELISTED_FORMATS);
+
+        // The polyfill swallows a failed WASM load and caches it, so wait for the load here.
+        if (reader.detector instanceof ZXingBarcodeDetector) {
+            try {
+                await prepareZXingModule({ fireImmediately: true });
+            } catch (err) {
+                selfHostWasm(); // new overrides drop the cached failure
+                throw err;
+            }
+        }
+        return reader;
     }
 
     /**
@@ -72,7 +88,11 @@ export class BarcodeReader {
 let warmReaderPromise: Promise<BarcodeReader> | null = null;
 export function preloadBarcodeReader(): Promise<BarcodeReader> {
     if (!warmReaderPromise) {
-        warmReaderPromise = BarcodeReader.create();
+        warmReaderPromise = BarcodeReader.create().catch((err) => {
+            // Don't cache a failure: the next scan should retry.
+            warmReaderPromise = null;
+            throw err;
+        });
     }
     return warmReaderPromise;
 }

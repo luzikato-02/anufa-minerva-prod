@@ -90,7 +90,8 @@ export function BarcodeScanner({ open, onClose, onScan, title = 'Scan Batch Barc
             return null;
         }
 
-        const nearValue = range.max;
+        // focusDistance is in metres, so the closest focus point is the minimum.
+        const nearValue = range.min;
         track
             .applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: nearValue } as MediaTrackConstraintSet] })
             .catch((err) => console.warn('Unable to set manual focus distance:', err));
@@ -289,21 +290,28 @@ export function BarcodeScanner({ open, onClose, onScan, title = 'Scan Batch Barc
                 setIsLoading(false);
                 setIsScanning(true);
 
-                scanIntervalRef.current = window.setInterval(async () => {
+                let detecting = false;
+                const intervalId = window.setInterval(async () => {
+                    if (detecting) return;
                     if (!videoRef.current || videoRef.current.readyState < videoRef.current.HAVE_CURRENT_DATA) {
                         return;
                     }
 
+                    detecting = true;
                     try {
                         const barcode = await reader.detect(videoRef.current);
-                        if (barcode && !manualModeRef.current) {
+                        // The scanner may have been closed while this frame was decoding.
+                        if (barcode && !manualModeRef.current && scanIntervalRef.current === intervalId) {
                             latestRef.current?.onScan(barcode.rawValue);
                             latestRef.current?.handleClose();
                         }
                     } catch (err) {
                         console.error('Barcode detection error:', err);
+                    } finally {
+                        detecting = false;
                     }
                 }, SCAN_INTERVAL_MS);
+                scanIntervalRef.current = intervalId;
             } catch (caught) {
                 if (!isMountedRef.current) return;
 
