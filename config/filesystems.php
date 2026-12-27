@@ -60,6 +60,23 @@ return [
             'report' => false,
         ],
 
+        // Biznet Gio NEO Object Storage (S3-compatible, Ceph). Private bucket: files are only
+        // reached through short-lived signed URLs the app hands out after a permission check.
+        'neo' => [
+            'driver' => 's3',
+            'key' => env('NEO_ACCESS_KEY_ID'),
+            'secret' => env('NEO_SECRET_ACCESS_KEY'),
+            'region' => env('NEO_REGION', 'idn'),
+            'bucket' => env('NEO_BUCKET'),
+            'endpoint' => env('NEO_ENDPOINT', 'https://nos.wjv-1.neo.id'),
+            'use_path_style_endpoint' => env('NEO_USE_PATH_STYLE_ENDPOINT', true),
+            // Everything for one app environment lives under its own prefix, so dev and prod can share a bucket.
+            'root' => env('NEO_ROOT', env('APP_ENV', 'production')),
+            'visibility' => 'private',
+            'throw' => true,
+            'report' => true,
+        ],
+
     ],
 
     /*
